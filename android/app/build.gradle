@@ -7,6 +7,11 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+def releaseStoreFile = providers.environmentVariable('KHULAFA_RELEASE_STORE_FILE').orNull
+def releaseStorePassword = providers.environmentVariable('KHULAFA_RELEASE_STORE_PASSWORD').orNull
+def releaseKeyAlias = providers.environmentVariable('KHULAFA_RELEASE_KEY_ALIAS').orNull
+def releaseKeyPassword = providers.environmentVariable('KHULAFA_RELEASE_KEY_PASSWORD').orNull
+
 android {
     namespace = "com.nazarulla14.khulafa"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -22,8 +27,19 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (releaseStoreFile) {
+                storeFile = file(releaseStoreFile)
+            }
+            storePassword = releaseStorePassword
+            keyAlias = releaseKeyAlias
+            keyPassword = releaseKeyPassword
+        }
+    }
     buildTypes {
         release {
+            signingConfig signingConfigs.release
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -39,6 +55,30 @@ dependencies {
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+tasks.register('validateReleaseSigning') {
+    doLast {
+        def missing = []
+        if (!releaseStoreFile) missing.add('KHULAFA_RELEASE_STORE_FILE')
+        if (!releaseStorePassword) missing.add('KHULAFA_RELEASE_STORE_PASSWORD')
+        if (!releaseKeyAlias) missing.add('KHULAFA_RELEASE_KEY_ALIAS')
+        if (!releaseKeyPassword) missing.add('KHULAFA_RELEASE_KEY_PASSWORD')
+        if (releaseStoreFile && !file(releaseStoreFile).isFile()) {
+            throw new GradleException('KHULAFA_RELEASE_STORE_FILE must point to an existing keystore file.')
+        }
+        if (!missing.isEmpty()) {
+            throw new GradleException(
+                "Release signing is not configured. Set these environment variables before building: ${missing.join(', ')}"
+            )
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name in ['assembleRelease', 'bundleRelease', 'packageRelease']) {
+        task.dependsOn(tasks.named('validateReleaseSigning'))
+    }
 }
 
 apply from: 'capacitor.build.gradle'
