@@ -2,8 +2,8 @@ $jdkHome = Join-Path $HOME '.gradle\jdks\eclipse_adoptium-21-amd64-windows.2'
 $keytool = Join-Path $jdkHome 'bin\keytool.exe'
 $jarsigner = Join-Path $jdkHome 'bin\jarsigner.exe'
 $sdkRoot = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
-$keystore = Join-Path $HOME 'khulafa-upload-replacement.jks'
-$pendingKeystore = Join-Path $HOME 'khulafa-upload-replacement.pending.jks'
+$keystore = Join-Path $HOME 'khulafa-upload-first-release.jks'
+$pendingKeystore = Join-Path $HOME 'khulafa-upload-first-release.pending.jks'
 
 if (-not (Test-Path -LiteralPath $keytool -PathType Leaf)) {
     throw "JDK keytool not found: $keytool"
