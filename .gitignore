@@ -9,3 +9,5 @@ ios/App/build/
 ios/DerivedData/
 *.xcuserstate
 .DS_Store
+*.jks
+*.keystore
