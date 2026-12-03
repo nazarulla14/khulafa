@@ -11,4 +11,5 @@ if errorlevel 1 (
 echo.
 echo Signed Android test bundle created and verified.
 pause
-run
+./gradlew build -Dorg.gradle.caching.debug=false
+org.gradle.caching.debug=false
