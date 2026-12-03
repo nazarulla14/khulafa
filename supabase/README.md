@@ -23,7 +23,8 @@ records.
    access.
 5. Add the real branches and assign approved staff through the admin workflow.
    New Auth sign-ups are always created as pending Cashiers; client-supplied
-   role and status values are ignored.
+   role, status, and branch values are ignored. Assign a branch when approving
+   each account.
 
 Only the project URL and publishable/anon key belong in a client app. Never
 put a `service_role` key or database password in the app.
