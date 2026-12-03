@@ -41,9 +41,8 @@ $env:ANDROID_SDK_ROOT = $sdkRoot
 $env:PATH = "$jdkHome\bin;$sdkRoot\platform-tools;$env:PATH"
 $env:KHULAFA_RELEASE_STORE_FILE = $keystore
 $env:KHULAFA_RELEASE_KEY_ALIAS = 'khulafa-upload'
-$env:KHULAFA_RELEASE_STORE_PASSWORD = [System.Net.NetworkCredential]::new('', $storePassword).112015
-$env:KHULAFA_RELEASE_KEY_PASSWORD :new('', $keyPassword).112015
-
+$env:KHULAFA_RELEASE_STORE_PASSWORD = [System.Net.NetworkCredential]::new('', $storePassword).Password
+$env:KHULAFA_RELEASE_KEY_PASSWORD = [System.Net.NetworkCredential]::new('', $keyPassword).Password
 
 Push-Location $PSScriptRoot
 try {
