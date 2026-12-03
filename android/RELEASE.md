@@ -4,15 +4,9 @@ Release builds now require a keystore and fail instead of silently producing an
 unsigned Play bundle. Keep the keystore and passwords private and backed up:
 Android updates must continue to use the same signing identity.
 
-Close Android Studio first so it does not hold Gradle output files open. From
-the repository root, run:
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\android\setup-release.ps1
-```
-
-The execution-policy override applies only to this PowerShell process; it does
-not change the machine's policy.
+Close Android Studio first so it does not hold Gradle output files open. In
+File Explorer, double-click `Sign Android test bundle.bat` in the repository
+root. Do not paste commands into `setup-release.ps1`.
 
 The script creates the upload keystore at `$HOME\khulafa-upload.jks` only if
 one does not exist, prompts for passwords locally, builds the AAB, and checks
