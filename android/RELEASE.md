@@ -26,9 +26,13 @@ Then build the signed AAB from the same repository-root PowerShell window.
 Enter the passwords privately when prompted:
 
 ```powershell
+$jdkHome = Join-Path $HOME '.gradle\jdks\eclipse_adoptium-21-amd64-windows.2'
+$keystore = Join-Path $HOME 'khulafa-upload.jks'
 $repoRoot = (Get-Location).Path
 $androidDir = Join-Path $repoRoot 'android'
 $sdkRoot = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+if (-not (Test-Path -LiteralPath $keystore -PathType Leaf)) { throw "Create the keystore first: $keystore" }
+if (-not (Test-Path -LiteralPath (Join-Path $androidDir 'gradlew.bat') -PathType Leaf)) { throw 'Run this from the repository root.' }
 $env:JAVA_HOME = $jdkHome
 $env:ANDROID_HOME = $sdkRoot
 $env:ANDROID_SDK_ROOT = $sdkRoot
@@ -42,6 +46,15 @@ $env:KHULAFA_RELEASE_KEY_PASSWORD = [System.Net.NetworkCredential]::new('', $key
 Push-Location $androidDir
 try {
     .\gradlew.bat --no-daemon bundleRelease
+    if ($LASTEXITCODE -ne 0) { throw 'Gradle release build failed.' }
+
+    $aab = Join-Path $androidDir 'app\build\outputs\bundle\release\app-release.aab'
+    $jarsigner = Join-Path $jdkHome 'bin\jarsigner.exe'
+    $verification = (& $jarsigner -verify $aab 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0 -or $verification -match 'jar is unsigned' -or $verification -notmatch 'jar verified') {
+        throw "The generated AAB did not pass signature verification: $aab"
+    }
+    Write-Output "Signed AAB verified: $aab"
 } finally {
     Pop-Location
     Remove-Item Env:KHULAFA_RELEASE_STORE_FILE,Env:KHULAFA_RELEASE_STORE_PASSWORD,Env:KHULAFA_RELEASE_KEY_ALIAS,Env:KHULAFA_RELEASE_KEY_PASSWORD -ErrorAction SilentlyContinue
