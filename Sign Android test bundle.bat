@@ -11,3 +11,5 @@ if errorlevel 1 (
 echo.
 echo Signed Android test bundle created and verified.
 pause
+112015
+112015
