@@ -76,7 +76,7 @@ tasks.register('validateReleaseSigning') {
 }
 
 tasks.configureEach { task ->
-    if (task.name in ['assembleRelease', 'bundleRelease', 'packageRelease']) {
+    if (task.name == 'preReleaseBuild') {
         task.dependsOn(tasks.named('validateReleaseSigning'))
     }
 }
