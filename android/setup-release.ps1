@@ -62,5 +62,3 @@ try {
     Remove-Item Env:KHULAFA_RELEASE_STORE_FILE,Env:KHULAFA_RELEASE_STORE_PASSWORD,Env:KHULAFA_RELEASE_KEY_ALIAS,Env:KHULAFA_RELEASE_KEY_PASSWORD -ErrorAction SilentlyContinue
     Remove-Variable storePassword,keyPassword -ErrorAction SilentlyContinue
 }
-
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\android\setup-release.ps1
