@@ -135,7 +135,6 @@ security definer
 set search_path = ''
 as $$
 declare
-    requested_branch_id uuid;
     requested_username text;
     requested_name text;
 begin
@@ -145,10 +144,6 @@ begin
         '\s+', '', 'g'
     )), '');
 
-    if coalesce(new.raw_user_meta_data ->> 'branch_id', '') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
-        requested_branch_id := (new.raw_user_meta_data ->> 'branch_id')::uuid;
-    end if;
-
     insert into public.profiles (id, email, username, full_name, role, branch_id, status)
     values (
         new.id,
@@ -156,7 +151,7 @@ begin
         coalesce(requested_username, 'user-' || left(new.id::text, 8)),
         coalesce(requested_name, 'New user'),
         'CASHIER',
-        requested_branch_id,
+        null,
         'PENDING'
     );
 
