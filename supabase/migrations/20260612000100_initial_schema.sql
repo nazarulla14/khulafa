@@ -27,7 +27,7 @@ create table public.inward_entries (
     branch_id uuid not null references public.branches (id) on delete restrict,
     invoice_no text not null default '',
     entry_date date not null,
-    product text not null,
+    product text not null check (btrim(product) <> ''),
     qty numeric(12, 3) not null check (qty > 0),
     rate numeric(12, 2) not null check (rate >= 0),
     created_by uuid references public.profiles (id) on delete restrict,
@@ -39,10 +39,10 @@ create table public.outward_entries (
     id uuid primary key default gen_random_uuid(),
     branch_id uuid not null references public.branches (id) on delete restrict,
     entry_date date not null,
-    product text not null,
+    product text not null check (btrim(product) <> ''),
     qty numeric(12, 3) not null check (qty > 0),
     rate numeric(12, 2) not null check (rate >= 0),
-    customer_name text not null default '',
+    note text not null default '',
     created_by uuid references public.profiles (id) on delete restrict,
     created_by_name text not null default '',
     created_at timestamptz not null default now()
@@ -182,6 +182,9 @@ declare
     daily_max numeric;
     used_today numeric;
     entry_amount numeric;
+    available_qty numeric;
+    used_qty numeric;
+    lock_key text;
 begin
     if tg_op = 'INSERT' then
         new.created_at := now();
@@ -201,8 +204,102 @@ begin
         raise exception 'An active account is required to save inventory entries.';
     end if;
 
+    new.created_by_name := profile_name;
+
+    if tg_op = 'UPDATE' then
+        for lock_key in
+            select distinct keys.value
+            from (
+                values
+                    (new.branch_id::text || ':' || upper(btrim(new.product))),
+                    (old.branch_id::text || ':' || upper(btrim(old.product)))
+            ) as keys(value)
+            order by keys.value
+        loop
+            perform pg_advisory_xact_lock(hashtextextended(lock_key, 0));
+        end loop;
+    else
+        perform pg_advisory_xact_lock(hashtextextended(
+            new.branch_id::text || ':' || upper(btrim(new.product)), 0
+        ));
+    end if;
+
+    if tg_table_name = 'outward_entries' then
+        select coalesce(sum(i.qty), 0)
+        into available_qty
+        from public.inward_entries i
+        where i.branch_id = new.branch_id
+          and upper(btrim(i.product)) = upper(btrim(new.product));
+
+        if tg_op = 'UPDATE' then
+            select coalesce(sum(o.qty), 0)
+            into used_qty
+            from public.outward_entries o
+            where o.branch_id = new.branch_id
+              and upper(btrim(o.product)) = upper(btrim(new.product))
+              and o.id <> old.id;
+        else
+            select coalesce(sum(o.qty), 0)
+            into used_qty
+            from public.outward_entries o
+            where o.branch_id = new.branch_id
+              and upper(btrim(o.product)) = upper(btrim(new.product));
+        end if;
+
+        if used_qty + new.qty > available_qty then
+            raise exception 'Outward quantity exceeds available stock.';
+        end if;
+    else
+        if tg_op = 'UPDATE' then
+            select coalesce(sum(i.qty), 0)
+            into available_qty
+            from public.inward_entries i
+            where i.branch_id = new.branch_id
+              and upper(btrim(i.product)) = upper(btrim(new.product))
+              and i.id <> old.id;
+        else
+            select coalesce(sum(i.qty), 0)
+            into available_qty
+            from public.inward_entries i
+            where i.branch_id = new.branch_id
+              and upper(btrim(i.product)) = upper(btrim(new.product));
+        end if;
+
+        select coalesce(sum(o.qty), 0)
+        into used_qty
+        from public.outward_entries o
+        where o.branch_id = new.branch_id
+          and upper(btrim(o.product)) = upper(btrim(new.product));
+
+        if available_qty + new.qty < used_qty then
+            raise exception 'Inward edit would make stock negative.';
+        end if;
+
+        if tg_op = 'UPDATE'
+           and (
+               old.branch_id <> new.branch_id
+               or upper(btrim(old.product)) <> upper(btrim(new.product))
+           ) then
+            select coalesce(sum(i.qty), 0)
+            into available_qty
+            from public.inward_entries i
+            where i.branch_id = old.branch_id
+              and upper(btrim(i.product)) = upper(btrim(old.product))
+              and i.id <> old.id;
+
+            select coalesce(sum(o.qty), 0)
+            into used_qty
+            from public.outward_entries o
+            where o.branch_id = old.branch_id
+              and upper(btrim(o.product)) = upper(btrim(old.product));
+
+            if available_qty < used_qty then
+                raise exception 'Inward edit would make stock negative.';
+            end if;
+        end if;
+    end if;
+
     if profile_role = 'ADMIN' then
-        new.created_by_name := profile_name;
         return new;
     end if;
 
@@ -210,7 +307,6 @@ begin
         raise exception 'This account cannot save inventory entries.';
     end if;
 
-    new.created_by_name := profile_name;
     max_single := coalesce((profile_limits ->> 'maxSingleRM')::numeric, 500);
     daily_max := coalesce((profile_limits ->> 'dailyMaxRM')::numeric, 1500);
     entry_amount := new.qty * new.rate;
@@ -266,6 +362,45 @@ create trigger enforce_inward_entry_limits
 create trigger enforce_outward_entry_limits
     before insert or update on public.outward_entries
     for each row execute function public.enforce_inventory_entry_limits();
+
+create function public.prevent_negative_stock_on_inward_delete()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+    available_qty numeric;
+    used_qty numeric;
+begin
+    perform pg_advisory_xact_lock(hashtextextended(
+        old.branch_id::text || ':' || upper(btrim(old.product)), 0
+    ));
+
+    select coalesce(sum(i.qty), 0)
+    into available_qty
+    from public.inward_entries i
+    where i.branch_id = old.branch_id
+      and upper(btrim(i.product)) = upper(btrim(old.product))
+      and i.id <> old.id;
+
+    select coalesce(sum(o.qty), 0)
+    into used_qty
+    from public.outward_entries o
+    where o.branch_id = old.branch_id
+      and upper(btrim(o.product)) = upper(btrim(old.product));
+
+    if available_qty < used_qty then
+        raise exception 'Deleting this inward entry would make stock negative.';
+    end if;
+
+    return old;
+end;
+$$;
+
+create trigger prevent_negative_stock_on_inward_delete
+    before delete on public.inward_entries
+    for each row execute function public.prevent_negative_stock_on_inward_delete();
 
 alter table public.branches enable row level security;
 alter table public.profiles enable row level security;
@@ -389,6 +524,7 @@ revoke all on function public.has_active_branch_access(uuid) from public;
 revoke all on function public.can_manage_inventory_entry(uuid, uuid, timestamptz) from public;
 revoke all on function public.create_pending_profile() from public;
 revoke all on function public.enforce_inventory_entry_limits() from public;
+revoke all on function public.prevent_negative_stock_on_inward_delete() from public;
 revoke all on function public.enforce_audit_log_actor() from public;
 grant execute on function public.is_active_admin() to authenticated;
 grant execute on function public.has_active_branch_access(uuid) to authenticated;
