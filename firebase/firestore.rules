@@ -1,0 +1,130 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function profileExists() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+
+    function profile() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+
+    function activeUser() {
+      return profileExists() && profile().status == 'ACTIVE';
+    }
+
+    function activeAdmin() {
+      return activeUser() && profile().role == 'ADMIN';
+    }
+
+    function activeBranch(branchId) {
+      return exists(/databases/$(database)/documents/branches/$(branchId))
+        && get(/databases/$(database)/documents/branches/$(branchId)).data.status == 'ACTIVE';
+    }
+
+    function canAccessBranch(branchId) {
+      return activeAdmin()
+        || (activeUser()
+          && profile().branchId == branchId
+          && activeBranch(branchId));
+    }
+
+    function canManageEntry(data) {
+      return activeAdmin()
+        || (activeUser()
+          && profile().branchId == data.branchId
+          && activeBranch(data.branchId)
+          && (
+            profile().role == 'SUPERVISOR'
+            || (profile().role == 'CASHIER' && data.createdBy == request.auth.uid)
+          )
+          && data.createdAt is timestamp
+          && data.createdAt > request.time
+            - duration.value(profile().limits.editWindowHours, 'h'));
+    }
+
+    function validEntry(data) {
+      return data.keys().hasAll([
+          'branchId', 'date', 'product', 'qty', 'rate',
+          'createdBy', 'createdByName', 'createdAt'
+        ])
+        && data.branchId is string
+        && data.date is string
+        && data.product is string
+        && data.product.size() > 0
+        && data.qty is number
+        && data.qty > 0
+        && data.rate is number
+        && data.rate >= 0
+        && data.createdBy is string
+        && data.createdBy == request.auth.uid
+        && data.createdAt == request.time;
+    }
+
+    match /profiles/{userId} {
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'email', 'username', 'fullName', 'role', 'branchId',
+          'status', 'lang', 'limits', 'createdAt'
+        ])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.role == 'CASHIER'
+        && request.resource.data.branchId == null
+        && request.resource.data.status == 'PENDING';
+
+      allow read: if signedIn()
+        && (request.auth.uid == userId || activeAdmin());
+
+      allow update: if activeAdmin()
+        || (signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lang']));
+
+      allow delete: if activeAdmin();
+    }
+
+    match /branches/{branchId} {
+      allow read: if activeUser();
+      allow create, update, delete: if activeAdmin();
+    }
+
+    match /inwardEntries/{entryId} {
+      allow read: if resource != null && canAccessBranch(resource.data.branchId);
+      allow create: if activeUser()
+        && canAccessBranch(request.resource.data.branchId)
+        && validEntry(request.resource.data);
+      allow update: if canManageEntry(resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if canManageEntry(resource.data);
+    }
+
+    match /outwardEntries/{entryId} {
+      allow read: if resource != null && canAccessBranch(resource.data.branchId);
+      allow create: if activeUser()
+        && canAccessBranch(request.resource.data.branchId)
+        && validEntry(request.resource.data);
+      allow update: if canManageEntry(resource.data)
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if canManageEntry(resource.data);
+    }
+
+    match /auditLogs/{logId} {
+      allow read: if activeAdmin()
+        || (activeUser() && resource.data.branchId == profile().branchId);
+      allow create: if activeUser()
+        && request.resource.data.actorId == request.auth.uid
+        && (request.resource.data.branchId == null
+          || canAccessBranch(request.resource.data.branchId));
+      allow update, delete: if false;
+    }
+  }
+}
