@@ -45,6 +45,15 @@ test('normalizes valid inventory creates and rejects invalid dates or amounts', 
         qty: -1,
         rate: 2
     }), /positive numbers/);
+    assert.throws(() => normalizeInventoryMutation({
+        operation: 'create',
+        type: 'INWARD',
+        branchId: 'br-01',
+        date: '2026-12-05',
+        product: 'Rice',
+        qty: 1e308,
+        rate: 1e308
+    }), /positive numbers/);
 });
 
 test('calculates case-insensitive stock balance and daily spend in cents', () => {
