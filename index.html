@@ -37,6 +37,7 @@
             onAuthStateChanged
         } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
         import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
+        import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check.js';
         import {
             getFirestore,
             doc,
@@ -60,6 +61,13 @@
         const firebaseApp = initializeApp(firebaseConfig);
         const auth = getAuth(firebaseApp);
         const db = getFirestore(firebaseApp);
+        const appCheckSiteKey = '';
+        if (appCheckSiteKey) {
+            initializeAppCheck(firebaseApp, {
+                provider: new ReCaptchaV3Provider(appCheckSiteKey),
+                isTokenAutoRefreshEnabled: true
+            });
+        }
         const functions = getFunctions(firebaseApp, 'asia-southeast1');
         const signInWithMobile = httpsCallable(functions, 'signInWithMobile');
         window.firebaseAuthReady = true;
