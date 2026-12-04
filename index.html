@@ -135,6 +135,9 @@
                     if (identifier.includes('@')) {
                         await signInWithEmailAndPassword(auth, identifier, password);
                     } else {
+                        if (!appCheckSiteKey) {
+                            throw new Error('Mobile sign-in requires App Check configuration.');
+                        }
                         const result = await signInWithMobile({
                             mobile: normalizeMobile(identifier),
                             password
