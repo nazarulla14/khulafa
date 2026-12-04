@@ -14,6 +14,7 @@ test('normalizes legacy branch and inventory data without carrying user credenti
             qty: 2,
             rate: 3.5,
             createdBy: 'legacy-user',
+            createdByName: 'Legacy User',
             pin: '1234',
             createdAtMs: 1000
         }],
@@ -22,6 +23,7 @@ test('normalizes legacy branch and inventory data without carrying user credenti
 
     assert.equal(snapshot.inwardEntries[0].product, 'RICE');
     assert.equal(snapshot.inwardEntries[0].createdAtMs, 1000);
+    assert.equal(snapshot.inwardEntries[0].legacyCreatedByName, 'Legacy User');
     assert.equal('pin' in snapshot.inwardEntries[0], false);
     assert.equal('createdBy' in snapshot.inwardEntries[0], false);
 });
