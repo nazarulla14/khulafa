@@ -46,7 +46,7 @@ custom token; it does not expose profile email addresses to the client.
 
 Before deploying mobile sign-in:
 
-1. Add a reCAPTCHA v3 site key for the app's domains in Firebase App Check and
+1. Add a reCAPTCHA Enterprise site key for the app's domains in Firebase App Check and
    set `appCheckSiteKey` in the Firebase initialization block in `index.html`.
    The callable function requires a valid App Check token.
 2. Deploy with `firebase deploy --only firestore:rules,functions`.
