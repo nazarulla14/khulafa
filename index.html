@@ -37,7 +37,7 @@
             onAuthStateChanged
         } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
         import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
-        import { initializeAppCheck, ReCaptchaV3Provider } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check.js';
+        import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check.js';
         import {
             getFirestore,
             doc,
@@ -64,7 +64,7 @@
         const appCheckSiteKey = '';
         if (appCheckSiteKey) {
             initializeAppCheck(firebaseApp, {
-                provider: new ReCaptchaV3Provider(appCheckSiteKey),
+                provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey),
                 isTokenAutoRefreshEnabled: true
             });
         }
