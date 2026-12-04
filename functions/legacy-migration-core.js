@@ -63,6 +63,10 @@ function normalizeLegacySnapshot(data) {
                 rate,
                 invoiceNo: typeof entry.invoiceNo === 'string' ? entry.invoiceNo.slice(0, 100) : '',
                 note: typeof entry.note === 'string' ? entry.note.slice(0, 500) : '',
+                legacyCreatedBy: typeof entry.createdBy === 'string' ? entry.createdBy.slice(0, 128) : '',
+                legacyCreatedByName: typeof entry.createdByName === 'string'
+                    ? entry.createdByName.slice(0, 120)
+                    : '',
                 createdAtMs: Number.isFinite(entry.createdAtMs)
                     && entry.createdAtMs > 0
                     && entry.createdAtMs <= Date.now() + 24 * 60 * 60 * 1000
