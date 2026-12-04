@@ -43,6 +43,7 @@ Users can sign in with email/password directly or mobile/password through the
 `signInWithMobile` callable function. Mobile sign-in resolves the profile on
 the server, verifies the password with Firebase Authentication, then returns a
 custom token; it does not expose profile email addresses to the client.
+Cloud Functions run on Node.js 22.
 
 Before deploying mobile sign-in:
 
