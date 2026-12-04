@@ -82,11 +82,11 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.auth.uid == userId
         && request.resource.data.keys().hasAll([
-          'email', 'username', 'fullName', 'role', 'branchId',
+          'email', 'username', 'fullName', 'mobile', 'role', 'branchId',
           'status', 'lang', 'limits', 'createdAt'
         ])
         && request.resource.data.keys().hasOnly([
-          'email', 'username', 'fullName', 'role', 'branchId',
+          'email', 'username', 'fullName', 'mobile', 'role', 'branchId',
           'status', 'lang', 'limits', 'createdAt'
         ])
         && request.resource.data.email == request.auth.token.email
@@ -94,6 +94,8 @@ service cloud.firestore {
         && request.resource.data.username.size() > 0
         && request.resource.data.fullName is string
         && request.resource.data.fullName.size() > 0
+        && request.resource.data.mobile is string
+        && request.resource.data.mobile.matches('^\\+[1-9][0-9]{7,14}$')
         && request.resource.data.role == 'CASHIER'
         && request.resource.data.branchId == null
         && request.resource.data.status == 'PENDING'
