@@ -4,6 +4,9 @@
   "engines": {
     "node": "22"
   },
+  "scripts": {
+    "test": "node --test"
+  },
   "main": "index.js",
   "dependencies": {
     "firebase-admin": "^14.5.1",
