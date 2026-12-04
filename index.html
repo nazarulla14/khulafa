@@ -26,6 +26,157 @@
     <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=Inter:wght@400;500;600;700;800;900&family=Noto+Sans+Tamil:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.6.1/firebase-app.js';
+        import {
+            getAuth,
+            createUserWithEmailAndPassword,
+            signInWithEmailAndPassword,
+            signOut,
+            onAuthStateChanged
+        } from 'https://www.gstatic.com/firebasejs/12.6.1/firebase-auth.js';
+        import {
+            getFirestore,
+            doc,
+            getDoc,
+            setDoc,
+            serverTimestamp,
+            collection,
+            getDocs
+        } from 'https://www.gstatic.com/firebasejs/12.6.1/firebase-firestore.js';
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCJEuH_-guHf3Pd3n5OiASMH-RxMsuF-IQ",
+            authDomain: "khulafa-group.firebaseapp.com",
+            projectId: "khulafa-group",
+            storageBucket: "khulafa-group.firebasestorage.app",
+            messagingSenderId: "217571604679",
+            appId: "1:217571604679:web:e131cbd33a10ad74b426e2",
+            measurementId: "G-ZVTMK4T22B"
+        };
+
+        const firebaseApp = initializeApp(firebaseConfig);
+        const auth = getAuth(firebaseApp);
+        const db = getFirestore(firebaseApp);
+        window.firebaseAuthReady = true;
+
+        async function loadCloudProfile() {
+            const user = auth.currentUser;
+            if (!user) return null;
+            const profileRef = doc(db, 'profiles', user.uid);
+            const profileSnap = await getDoc(profileRef);
+            if (!profileSnap.exists()) return null;
+            const profile = profileSnap.data();
+
+            if (profile.status !== 'ACTIVE') return { profile, pending: true };
+
+            const [branchSnap, inwardSnap, outwardSnap] = await Promise.all([
+                getDocs(collection(db, 'branches')),
+                getDocs(collection(db, 'inwardEntries')),
+                getDocs(collection(db, 'outwardEntries'))
+            ]);
+
+            appState.users = [{
+                id: user.uid,
+                name: profile.fullName,
+                username: profile.username,
+                role: profile.role,
+                branchId: profile.branchId,
+                status: profile.status,
+                lang: profile.lang || 'ta',
+                limits: profile.limits || { maxSingleRM: 500, dailyMaxRM: 1500, editWindowHours: 24 }
+            }];
+            appState.currentUserId = user.uid;
+            appState.adminBranchFilter = 'ALL';
+            appState.branches = branchSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            appState.inwardEntries = inwardSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            appState.outwardEntries = outwardSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            appState.lang = profile.lang || 'ta';
+            saveState();
+            applyTranslations();
+            enterApp();
+            return { profile, pending: false };
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            const loginForm = document.getElementById('login-form');
+            const signupForm = document.getElementById('signup-form');
+
+            loginForm?.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                const email = document.getElementById('login-email').value.trim();
+                const password = document.getElementById('login-password').value;
+                const banner = document.getElementById('login-status-banner');
+                banner.classList.remove('hidden');
+                banner.className = 'rounded-xl p-3 text-xs font-bold bg-gray-50 text-gray-700 border border-gray-200';
+                banner.textContent = 'Signing in...';
+                try {
+                    await signInWithEmailAndPassword(auth, email, password);
+                    const loaded = await loadCloudProfile();
+                    if (!loaded) {
+                        await signOut(auth);
+                        banner.textContent = 'Your account profile was not found.';
+                        banner.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
+                    } else if (loaded.pending) {
+                        await signOut(auth);
+                        banner.textContent = 'Account is pending Admin approval.';
+                        banner.className = 'rounded-xl p-3 text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300';
+                    }
+                } catch (error) {
+                    banner.textContent = error.code === 'auth/invalid-credential'
+                        ? 'Invalid email or password.'
+                        : 'Login failed. Please try again.';
+                    banner.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
+                }
+            });
+
+            signupForm?.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                const name = document.getElementById('reg-name').value.trim();
+                const email = document.getElementById('reg-email').value.trim();
+                const password = document.getElementById('reg-password').value;
+                const username = document.getElementById('reg-username').value.trim().toLowerCase().replace(/\s+/g, '');
+                const fb = document.getElementById('signup-feedback');
+                fb.classList.remove('hidden');
+                if (!name || !email || password.length < 6 || !username) {
+                    fb.textContent = 'Enter name, email, username and a password with at least 6 characters.';
+                    fb.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
+                    return;
+                }
+                try {
+                    const credential = await createUserWithEmailAndPassword(auth, email, password);
+                    await setDoc(doc(db, 'profiles', credential.user.uid), {
+                        email,
+                        username,
+                        fullName: name,
+                        role: 'CASHIER',
+                        branchId: null,
+                        status: 'PENDING',
+                        lang: appState.lang || 'ta',
+                        limits: { maxSingleRM: 500, dailyMaxRM: 1500, editWindowHours: 24 },
+                        createdAt: serverTimestamp()
+                    });
+                    await signOut(auth);
+                    signupForm.reset();
+                    fb.textContent = 'Account submitted for Admin approval (PENDING).';
+                    fb.className = 'rounded-xl p-3 text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300';
+                } catch (error) {
+                    fb.textContent = error.code === 'auth/email-already-in-use'
+                        ? 'This email is already registered.'
+                        : 'Sign-up failed. Please try again.';
+                    fb.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
+                }
+            });
+
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    await loadCloudProfile();
+                }
+            });
+        });
+    </script>
 
     <script>
         tailwind.config = {
@@ -165,16 +316,16 @@
                 <form id="login-form" class="bg-white rounded-3xl p-4 shadow-sm border border-gray-200 space-y-3">
                     <h3 class="text-xs font-extrabold text-burgundy flex items-center gap-1.5">
                         <i class="fa-solid fa-key text-gold-dark"></i>
-                        <span data-i18n="login_heading">பயனர் ஐடி & 4-இலக்க PIN மூலம் உள்நுழையவும்</span>
+                        <span data-i18n="login_heading">Email மற்றும் Password மூலம் உள்நுழையவும்</span>
                     </h3>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-600 mb-1" data-i18n="lbl_user_id">பயனர் ஐடி (User ID)</label>
-                            <input type="text" id="login-username" placeholder="admin, sup44, cash44" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">Email</label>
+                            <input type="email" id="login-email" placeholder="name@example.com" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                         </div>
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-600 mb-1" data-i18n="lbl_pin">4-இலக்க PIN</label>
-                            <input type="password" inputmode="numeric" maxlength="4" id="login-pin" placeholder="••••" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold tracking-widest focus:outline-none focus:border-burgundy">
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1">Password</label>
+                            <input type="password" id="login-password" placeholder="••••••••" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                         </div>
                     </div>
                     <div id="login-status-banner" class="hidden rounded-xl p-3 text-xs font-bold"></div>
@@ -184,50 +335,6 @@
                     </button>
                 </form>
 
-                <!-- Quick Demo Account Switcher -->
-                <div class="bg-white rounded-3xl p-4 shadow-sm border border-gray-200 space-y-2.5">
-                    <div class="flex items-center justify-between">
-                        <h2 class="text-[11px] font-extrabold uppercase tracking-wider text-burgundy flex items-center gap-1.5">
-                            <i class="fa-solid fa-bolt text-gold-dark"></i>
-                            <span data-i18n="quick_demo_title">விரைவு சோதனை உள்நுழைவு</span>
-                        </h2>
-                        <span class="text-[10px] font-bold text-gray-400">iOS / Android</span>
-                    </div>
-
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <button type="button" onclick="quickLogin('u-admin')" class="tap-press text-left p-2.5 rounded-2xl border-2 border-burgundy bg-burgundy-50/80 hover:bg-burgundy-100 transition">
-                            <div class="flex items-center justify-between">
-                                <span class="text-xs font-black text-burgundy" data-i18n="demo_admin">அட்மின் (Admin)</span>
-                                <span class="text-[9px] font-extrabold bg-burgundy text-gold-light px-2 py-0.5 rounded-full" data-i18n="badge_full">முழு உரிமை</span>
-                            </div>
-                            <p class="text-[10px] text-gray-600 mt-0.5">ID: <strong>admin</strong> • PIN: <strong>1234</strong></p>
-                        </button>
-
-                        <button type="button" onclick="quickLogin('u-sup-44')" class="tap-press text-left p-2.5 rounded-2xl border border-gold bg-gold-50 hover:bg-gold-100 transition">
-                            <div class="flex items-center justify-between">
-                                <span class="text-xs font-black text-gray-900" data-i18n="demo_sup44">சூப்பர்வைசர் (Station 44)</span>
-                                <span class="text-[9px] font-extrabold bg-gold text-burgundy-dark px-2 py-0.5 rounded-full">HQ</span>
-                            </div>
-                            <p class="text-[10px] text-gray-600 mt-0.5">ID: <strong>sup44</strong> • PIN: <strong>1111</strong></p>
-                        </button>
-
-                        <button type="button" onclick="quickLogin('u-cash-44')" class="tap-press text-left p-2.5 rounded-2xl border border-gray-200 bg-gray-50 hover:bg-gray-100 transition">
-                            <div class="flex items-center justify-between">
-                                <span class="text-xs font-black text-gray-900" data-i18n="demo_cash44">கேஷியர் (Station 44)</span>
-                                <span class="text-[9px] font-bold bg-gray-800 text-white px-2 py-0.5 rounded-full" data-i18n="badge_self">தனிப்பட்ட</span>
-                            </div>
-                            <p class="text-[10px] text-gray-600 mt-0.5">ID: <strong>cash44</strong> • PIN: <strong>2222</strong></p>
-                        </button>
-
-                        <button type="button" onclick="quickLogin('u-sup-02')" class="tap-press text-left p-2.5 rounded-2xl border border-gray-200 bg-gray-50 hover:bg-gray-100 transition">
-                            <div class="flex items-center justify-between">
-                                <span class="text-xs font-black text-gray-900" data-i18n="demo_sup02">சூப்பர்வைசர் (Seksyen 7)</span>
-                                <span class="text-[9px] font-bold bg-emerald-700 text-white px-2 py-0.5 rounded-full">BR-02</span>
-                            </div>
-                            <p class="text-[10px] text-gray-600 mt-0.5">ID: <strong>sup02</strong> • PIN: <strong>3333</strong></p>
-                        </button>
-                    </div>
-                </div>
             </div>
 
             <!-- PANEL B: SIGN UP / SELF-REGISTRATION FORM -->
@@ -254,15 +361,12 @@
 
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_pin">4-இலக்க PIN</label>
-                            <input type="password" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="reg-pin" placeholder="1234" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-black tracking-widest focus:outline-none focus:border-burgundy">
+                            <label class="block text-[11px] font-bold text-gray-700 mb-1">Email</label>
+                            <input type="email" id="reg-email" placeholder="name@example.com" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                         </div>
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_role">பதவி (Role)</label>
-                            <select id="reg-role" class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-xs sm:text-sm font-bold bg-white focus:outline-none focus:border-burgundy">
-                                <option value="CASHIER" data-i18n="role_cashier">கேஷியர் (Cashier)</option>
-                                <option value="SUPERVISOR" data-i18n="role_supervisor">சூப்பர்வைசர் (Supervisor)</option>
-                            </select>
+                            <label class="block text-[11px] font-bold text-gray-700 mb-1">Password</label>
+                            <input type="password" id="reg-password" minlength="6" placeholder="Minimum 6 characters" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                         </div>
                         <div>
                             <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_branch">கிளை (Branch)</label>
@@ -1795,6 +1899,7 @@
 
         document.getElementById('signup-form').addEventListener('submit', function (e) {
             e.preventDefault();
+            if (window.firebaseAuthReady) return;
             const name = document.getElementById('reg-name').value.trim();
             const username = document.getElementById('reg-username').value.trim().toLowerCase().replace(/\s+/g, '');
             const pin = document.getElementById('reg-pin').value.trim();
@@ -1869,6 +1974,7 @@
 
         document.getElementById('login-form').addEventListener('submit', function (e) {
             e.preventDefault();
+            if (window.firebaseAuthReady) return;
             const uname = document.getElementById('login-username').value.trim().toLowerCase();
             const pin = document.getElementById('login-pin').value.trim();
             const banner = document.getElementById('login-status-banner');
