@@ -10,7 +10,6 @@ initializeApp();
 const db = getFirestore();
 const webApiKey = defineString('FIREBASE_WEB_API_KEY');
 const windowMs = 15 * 60 * 1000;
-const maxAttemptsPerWindow = 10;
 
 function phoneCandidates(value) {
   const input = typeof value === 'string' ? value.trim() : '';
@@ -25,18 +24,22 @@ function phoneCandidates(value) {
 
 async function consumeAttempt(phone, ip) {
   const now = Date.now();
-  const keys = [phone, ip].filter(Boolean).map(value =>
-    createHash('sha256').update(value).digest('hex')
-  );
+  const keys = [
+    { value: `phone:${phone}`, limit: 10 },
+    ...(ip ? [{ value: `ip:${ip}`, limit: 50 }] : [])
+  ].map(item => ({
+    id: createHash('sha256').update(item.value).digest('hex'),
+    limit: item.limit
+  }));
 
   await db.runTransaction(async transaction => {
-    const refs = keys.map(key => db.collection('authRateLimits').doc(key));
+    const refs = keys.map(key => db.collection('authRateLimits').doc(key.id));
     const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)));
-    if (snapshots.some(snapshot => {
+    if (snapshots.some((snapshot, index) => {
       const data = snapshot.data();
       return data
         && now - data.windowStart.toMillis() < windowMs
-        && data.attempts >= maxAttemptsPerWindow;
+        && data.attempts >= keys[index].limit;
     })) {
       throw new HttpsError('resource-exhausted', 'Too many sign-in attempts.');
     }
