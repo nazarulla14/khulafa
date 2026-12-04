@@ -124,30 +124,12 @@ service cloud.firestore {
 
     match /inwardEntries/{entryId} {
       allow read: if canReadEntry(resource.data);
-      allow create: if activeUser()
-        && canAccessBranch(request.resource.data.branchId)
-        && validEntry(request.resource.data)
-        && request.resource.data.createdByName == profile().fullName;
-      allow update: if canManageEntry(resource.data)
-        && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.branchId == resource.data.branchId
-        && request.resource.data.date == resource.data.date;
-      allow delete: if canManageEntry(resource.data);
+      allow create, update, delete: if false;
     }
 
     match /outwardEntries/{entryId} {
       allow read: if canReadEntry(resource.data);
-      allow create: if activeUser()
-        && canAccessBranch(request.resource.data.branchId)
-        && validEntry(request.resource.data)
-        && request.resource.data.createdByName == profile().fullName;
-      allow update: if canManageEntry(resource.data)
-        && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.branchId == resource.data.branchId
-        && request.resource.data.date == resource.data.date;
-      allow delete: if canManageEntry(resource.data);
+      allow create, update, delete: if false;
     }
 
     match /auditLogs/{logId} {
