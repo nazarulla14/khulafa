@@ -45,7 +45,9 @@
             setDoc,
             serverTimestamp,
             collection,
-            getDocs
+            getDocs,
+            query,
+            where
         } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
         const firebaseConfig = {
@@ -70,8 +72,13 @@
         }
         const functions = getFunctions(firebaseApp, 'asia-southeast1');
         const signInWithMobile = httpsCallable(functions, 'signInWithMobile');
+        const mutateInventory = httpsCallable(functions, 'mutateInventory');
         window.firebaseAuthReady = true;
         window.firebaseSignOut = () => signOut(auth);
+        window.firebaseMutateInventory = async (data) => {
+            const result = await mutateInventory(data);
+            return result.data;
+        };
 
         function normalizeMobile(value) {
             const digits = value.replace(/\D/g, '');
@@ -90,10 +97,37 @@
 
             if (profile.status !== 'ACTIVE') return { profile, pending: true };
 
-            const [branchSnap, inwardSnap, outwardSnap] = await Promise.all([
-                getDocs(collection(db, 'branches')),
-                getDocs(collection(db, 'inwardEntries')),
-                getDocs(collection(db, 'outwardEntries'))
+            const isAdmin = profile.role === 'ADMIN';
+            const branchRequest = isAdmin
+                ? getDocs(collection(db, 'branches')).then(snapshot =>
+                    snapshot.docs.map(branch => ({ id: branch.id, ...branch.data() })))
+                : profile.branchId
+                    ? getDoc(doc(db, 'branches', profile.branchId)).then(branch =>
+                        branch.exists() ? [{ id: branch.id, ...branch.data() }] : [])
+                    : Promise.reject(new Error('Your account has no assigned branch.'));
+            const entryConstraints = isAdmin
+                ? []
+                : [
+                    where('branchId', '==', profile.branchId),
+                    ...(profile.role === 'CASHIER' ? [where('createdBy', '==', user.uid)] : [])
+                ];
+            const auditConstraints = isAdmin
+                ? []
+                : [
+                    where('branchId', '==', profile.branchId),
+                    ...(profile.role === 'CASHIER' ? [where('actorId', '==', user.uid)] : [])
+                ];
+            const entryQuery = collectionName => entryConstraints.length
+                ? query(collection(db, collectionName), ...entryConstraints)
+                : collection(db, collectionName);
+            const auditQuery = auditConstraints.length
+                ? query(collection(db, 'auditLogs'), ...auditConstraints)
+                : collection(db, 'auditLogs');
+            const [branches, inwardSnap, outwardSnap, auditSnap] = await Promise.all([
+                branchRequest,
+                getDocs(entryQuery('inwardEntries')),
+                getDocs(entryQuery('outwardEntries')),
+                getDocs(auditQuery)
             ]);
 
             appState.users = [{
@@ -108,9 +142,16 @@
             }];
             appState.currentUserId = user.uid;
             appState.adminBranchFilter = 'ALL';
-            appState.branches = branchSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-            appState.inwardEntries = inwardSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-            appState.outwardEntries = outwardSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+            appState.branches = branches;
+            appState.inwardEntries = inwardSnap.docs.map(d => {
+                const data = d.data();
+                return { id: d.id, ...data, createdAtMs: data.createdAt?.toMillis?.() || 0 };
+            });
+            appState.outwardEntries = outwardSnap.docs.map(d => {
+                const data = d.data();
+                return { id: d.id, ...data, createdAtMs: data.createdAt?.toMillis?.() || 0 };
+            });
+            appState.auditLogs = auditSnap.docs.map(d => ({ id: d.id, ...d.data() }));
             appState.lang = profile.lang || 'ta';
             saveState();
             applyTranslations();
@@ -2465,7 +2506,7 @@
             document.getElementById('in-form-branch-hint').textContent = getBranchName(this.value);
         });
 
-        document.getElementById('form-inward').addEventListener('submit', function (e) {
+        document.getElementById('form-inward').addEventListener('submit', async function (e) {
             e.preventDefault();
             const user = getCurrentUser();
             const branchId = document.getElementById('in-branch').value;
@@ -2483,8 +2524,7 @@
                 return;
             }
 
-            appState.inwardEntries.push({
-                id: 'in-' + Date.now(),
+            const entry = {
                 branchId,
                 invoiceNo,
                 date,
@@ -2494,16 +2534,28 @@
                 createdBy: user.id,
                 createdByName: user.name,
                 createdAtMs: Date.now()
-            });
+            };
 
-            addAuditLog('INWARD ADDED', `${product} (${qty} × ${formatRM(rate)} = ${formatRM(amount)})`, branchId);
-            saveState();
-            renderAll();
-            document.getElementById('in-product').value = '';
-            inQtyEl.value = '';
-            inRateEl.value = '';
-            updateInPreview();
-            showToast(`${product} (+${qty})`);
+            try {
+                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                const result = await window.firebaseMutateInventory({
+                    operation: 'create',
+                    type: 'INWARD',
+                    ...entry
+                });
+                appState.inwardEntries.push({ ...entry, id: result.id, createdAtMs: result.createdAtMs });
+                addAuditLog('INWARD ADDED', `${product} (${qty} × ${formatRM(rate)} = ${formatRM(amount)})`, branchId);
+                saveState();
+                renderAll();
+                document.getElementById('in-product').value = '';
+                inQtyEl.value = '';
+                inRateEl.value = '';
+                updateInPreview();
+                showToast(`${product} (+${qty})`);
+            } catch (error) {
+                console.error('Could not save inward entry to Firestore:', error);
+                showToast(error.message || 'Could not save inward entry.', 'error');
+            }
         });
 
         const outBranchEl = document.getElementById('out-branch');
@@ -2535,7 +2587,7 @@
         outProdEl.addEventListener('change', updateOutwardStockHints);
         outQtyEl.addEventListener('input', updateOutwardStockHints);
 
-        document.getElementById('form-outward').addEventListener('submit', function (e) {
+        document.getElementById('form-outward').addEventListener('submit', async function (e) {
             e.preventDefault();
             const user = getCurrentUser();
             const branchId = outBranchEl.value;
@@ -2559,8 +2611,7 @@
                 return;
             }
 
-            appState.outwardEntries.push({
-                id: 'out-' + Date.now(),
+            const entry = {
                 branchId,
                 date,
                 product,
@@ -2570,14 +2621,26 @@
                 createdBy: user.id,
                 createdByName: user.name,
                 createdAtMs: Date.now()
-            });
+            };
 
-            addAuditLog('OUTWARD RECORDED', `${product} (-${qty}, ${formatRM(cost)})`, branchId);
-            saveState();
-            renderAll();
-            outQtyEl.value = '';
-            updateOutwardStockHints();
-            showToast(`${product} (-${qty})`);
+            try {
+                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                const result = await window.firebaseMutateInventory({
+                    operation: 'create',
+                    type: 'OUTWARD',
+                    ...entry
+                });
+                appState.outwardEntries.push({ ...entry, id: result.id, createdAtMs: result.createdAtMs });
+                addAuditLog('OUTWARD RECORDED', `${product} (-${qty}, ${formatRM(cost)})`, branchId);
+                saveState();
+                renderAll();
+                outQtyEl.value = '';
+                updateOutwardStockHints();
+                showToast(`${product} (-${qty})`);
+            } catch (error) {
+                console.error('Could not save outward entry to Firestore:', error);
+                showToast(error.message || 'Could not save outward entry.', 'error');
+            }
         });
 
         function openEditModal(type, id) {
@@ -2598,7 +2661,7 @@
             openModal('edit-entry-modal');
         }
 
-        document.getElementById('form-edit-entry').addEventListener('submit', function (e) {
+        document.getElementById('form-edit-entry').addEventListener('submit', async function (e) {
             e.preventDefault();
             const id = document.getElementById('edit-entry-id').value;
             const type = document.getElementById('edit-entry-type').value;
@@ -2613,15 +2676,30 @@
             if (idx === -1) return;
 
             const oldItem = { ...list[idx] };
-            list[idx] = { ...oldItem, product: newProduct, qty: newQty, rate: newRate };
-            addAuditLog(`${type} EDITED`, `${oldItem.product} (${oldItem.qty} @ ${formatRM(oldItem.rate)}) -> ${newProduct} (${newQty} @ ${formatRM(newRate)}) [${reason}]`, oldItem.branchId);
-            saveState();
-            renderAll();
-            closeModal('edit-entry-modal');
-            showToast('Updated');
+            try {
+                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                const result = await window.firebaseMutateInventory({
+                    operation: 'update',
+                    type,
+                    id,
+                    product: newProduct,
+                    qty: newQty,
+                    rate: newRate,
+                    reason
+                });
+                list[idx] = { ...oldItem, product: newProduct, qty: newQty, rate: newRate, createdAtMs: result.createdAtMs };
+                addAuditLog(`${type} EDITED`, `${oldItem.product} (${oldItem.qty} @ ${formatRM(oldItem.rate)}) -> ${newProduct} (${newQty} @ ${formatRM(newRate)}) [${reason}]`, oldItem.branchId);
+                saveState();
+                renderAll();
+                closeModal('edit-entry-modal');
+                showToast('Updated');
+            } catch (error) {
+                console.error(`Could not update ${type.toLowerCase()} entry in Firestore:`, error);
+                showToast(error.message || 'Could not update entry.', 'error');
+            }
         });
 
-        function deleteEntry(type, id) {
+        async function deleteEntry(type, id) {
             const list = type === 'INWARD' ? appState.inwardEntries : appState.outwardEntries;
             const target = list.find(e => e.id === id);
             if (!target) return;
@@ -2630,15 +2708,22 @@
                 showToast(t('limit_edit_expired', { hrs: lim.editWindowHours }), 'error');
                 return;
             }
-            if (type === 'INWARD') {
-                appState.inwardEntries = appState.inwardEntries.filter(e => e.id !== id);
-            } else {
-                appState.outwardEntries = appState.outwardEntries.filter(e => e.id !== id);
+            try {
+                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                await window.firebaseMutateInventory({ operation: 'delete', type, id });
+                if (type === 'INWARD') {
+                    appState.inwardEntries = appState.inwardEntries.filter(e => e.id !== id);
+                } else {
+                    appState.outwardEntries = appState.outwardEntries.filter(e => e.id !== id);
+                }
+                addAuditLog(`${type} DELETED`, `${target.product} (${target.qty}) deleted.`, target.branchId);
+                saveState();
+                renderAll();
+                showToast('Deleted');
+            } catch (error) {
+                console.error(`Could not delete ${type.toLowerCase()} entry from Firestore:`, error);
+                showToast(error.message || 'Could not delete entry.', 'error');
             }
-            addAuditLog(`${type} DELETED`, `${target.product} (${target.qty}) deleted.`, target.branchId);
-            saveState();
-            renderAll();
-            showToast('Deleted');
         }
 
         // Limits Modal
