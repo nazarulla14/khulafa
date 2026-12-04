@@ -24,6 +24,21 @@ allprojects {
     }
 }
 
+// The repository lives inside a OneDrive folder, so Windows Files On-Demand turns
+// everything OneDrive has backed up into dehydrated placeholders. Gradle rewrites and
+// deletes its own output constantly, and Java cannot remove those placeholders, which
+// fails the build with "Unable to delete directory ... Failed to delete some children".
+// Keeping every build directory outside the synced tree keeps Gradle's output writable.
+def externalBuildRoot = new File(
+    System.getenv('LOCALAPPDATA') ?: System.getProperty('java.io.tmpdir'),
+    'KhulafaAndroidBuild'
+)
+
+rootProject.allprojects { project ->
+    def moduleDirectory = project == rootProject ? 'root' : project.path.substring(1).replace(':', '-')
+    project.layout.buildDirectory.set(new File(externalBuildRoot, moduleDirectory))
+}
+
 task clean(type: Delete) {
     delete rootProject.buildDir
 }
