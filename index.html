@@ -64,6 +64,8 @@
         const auth = getAuth(firebaseApp);
         const db = getFirestore(firebaseApp);
         const appCheckSiteKey = '';
+        const legacyBackupKey = 'khulafa_legacy_inventory_backup_v1';
+        const legacySourceKey = 'khulafa_legacy_inventory_source_v1';
         if (appCheckSiteKey) {
             initializeAppCheck(firebaseApp, {
                 provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey),
@@ -73,10 +75,15 @@
         const functions = getFunctions(firebaseApp, 'asia-southeast1');
         const signInWithMobile = httpsCallable(functions, 'signInWithMobile');
         const mutateInventory = httpsCallable(functions, 'mutateInventory');
+        const migrateLegacyInventory = httpsCallable(functions, 'migrateLegacyInventory');
         window.firebaseAuthReady = true;
         window.firebaseSignOut = () => signOut(auth);
         window.firebaseMutateInventory = async (data) => {
             const result = await mutateInventory(data);
+            return result.data;
+        };
+        window.firebaseMigrateLegacyInventory = async (data) => {
+            const result = await migrateLegacyInventory(data);
             return result.data;
         };
 
@@ -85,6 +92,41 @@
             if (value.trim().startsWith('+')) return `+${digits}`;
             if (digits.startsWith('0')) return `+60${digits.slice(1)}`;
             return `+${digits}`;
+        }
+
+        function captureLegacyBackup() {
+            if (localStorage.getItem(legacyBackupKey)) return;
+            const raw = localStorage.getItem('khulafa_1957_multilang_v3');
+            if (!raw) return;
+
+            let savedState;
+            try {
+                savedState = JSON.parse(raw);
+            } catch (error) {
+                throw new Error('Local inventory backup could not be read. Do not clear browser data; contact support.');
+            }
+            if (!savedState || typeof savedState !== 'object') return;
+
+            let sourceId = localStorage.getItem(legacySourceKey);
+            if (!sourceId) {
+                sourceId = crypto.randomUUID
+                    ? crypto.randomUUID()
+                    : `${Date.now()}_${Math.random().toString(36).slice(2, 18)}`;
+                localStorage.setItem(legacySourceKey, sourceId);
+            }
+            const backup = {
+                sourceId,
+                branches: Array.isArray(savedState.branches) ? savedState.branches : [],
+                inwardEntries: Array.isArray(savedState.inwardEntries) ? savedState.inwardEntries : [],
+                outwardEntries: Array.isArray(savedState.outwardEntries) ? savedState.outwardEntries : []
+            };
+            if (backup.branches.length || backup.inwardEntries.length || backup.outwardEntries.length) {
+                try {
+                    localStorage.setItem(legacyBackupKey, JSON.stringify(backup));
+                } catch (error) {
+                    throw new Error('Could not preserve the local inventory backup. Free device storage and try again.');
+                }
+            }
         }
 
         async function loadCloudProfile() {
@@ -96,6 +138,7 @@
             const profile = profileSnap.data();
 
             if (profile.status !== 'ACTIVE') return { profile, pending: true };
+            captureLegacyBackup();
 
             const isAdmin = profile.role === 'ADMIN';
             const branchRequest = isAdmin
@@ -158,6 +201,7 @@
             enterApp();
             return { profile, pending: false };
         }
+        window.firebaseReloadCloudProfile = loadCloudProfile;
 
         window.addEventListener('DOMContentLoaded', () => {
             const loginForm = document.getElementById('login-form');
@@ -804,6 +848,15 @@
             <!-- ==================== TAB 5: ADMIN CONTROL (BRANCHES, USERS, LIMITS, AUDIT) ==================== -->
             <section id="view-admin" class="app-view hidden space-y-4">
                 <div id="admin-management-panel" class="space-y-4 no-print">
+
+                    <div class="bg-blue-50 rounded-2xl p-4 border border-blue-200 space-y-2">
+                        <h3 class="text-sm font-extrabold text-blue-900">Preserve and import local inventory</h3>
+                        <p class="text-xs text-blue-800">Imports this device's saved branches and inventory records once. A local backup is retained. Legacy accounts and PINs are not imported; create staff accounts through Firebase Authentication.</p>
+                        <button id="legacy-migration-button" type="button" onclick="migrateLegacyInventory()" class="bg-blue-800 hover:bg-blue-900 text-white font-bold px-4 py-2.5 rounded-xl text-xs">
+                            Import saved local inventory
+                        </button>
+                        <p id="legacy-migration-status" class="text-xs text-blue-900" role="status" aria-live="polite"></p>
+                    </div>
 
                     <!-- 1. Branch Management -->
                     <div id="admin-branch-management-card" class="bg-white rounded-2xl shadow-sm border-2 border-gold overflow-hidden">
@@ -3020,6 +3073,38 @@
             renderAll();
             showToast('INV-2153 restored');
         }
+
+        async function migrateLegacyInventory() {
+            const button = document.getElementById('legacy-migration-button');
+            const status = document.getElementById('legacy-migration-status');
+            const currentUser = getCurrentUser();
+            if (currentUser?.role !== 'ADMIN') {
+                status.textContent = 'Only an Admin can import legacy inventory.';
+                return;
+            }
+
+            try {
+                const rawBackup = localStorage.getItem('khulafa_legacy_inventory_backup_v1');
+                if (!rawBackup) {
+                    throw new Error('No preserved local inventory backup was found on this device.');
+                }
+                const backup = JSON.parse(rawBackup);
+                button.disabled = true;
+                status.textContent = 'Importing legacy records securely...';
+                const result = await window.firebaseMigrateLegacyInventory(backup);
+                status.textContent = result.alreadyImported
+                    ? 'This device backup was already imported. Your local backup is still preserved.'
+                    : `Imported ${result.branchesImported} branches and ${result.entriesImported} inventory entries. Legacy accounts and PINs were not imported.`;
+                if (!result.alreadyImported) await window.firebaseReloadCloudProfile();
+                showToast(result.alreadyImported ? 'Legacy backup already imported' : 'Legacy inventory imported');
+            } catch (error) {
+                status.textContent = error.message || 'Import failed. The local backup has been preserved.';
+                showToast(status.textContent, 'error');
+            } finally {
+                button.disabled = false;
+            }
+        }
+        window.migrateLegacyInventory = migrateLegacyInventory;
 
         function openModal(id) {
             const el = document.getElementById(id);
