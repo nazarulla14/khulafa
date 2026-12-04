@@ -14,8 +14,9 @@ implemented and tested.
    private key in the app.
 3. In **Authentication → Sign-in method**, enable **Email/Password**.
 4. Create a **Cloud Firestore** database.
-5. Install the Firebase CLI locally, sign in, and deploy
-   `firestore.rules` from this folder as the Firestore security rules.
+5. Install the Firebase CLI locally, sign in, select your project with
+   `firebase use --add`, and deploy the checked-in rules from the repository
+   root with `firebase deploy --only firestore:rules`.
 6. Create the first administrator account in Firebase Authentication. Create
    its `profiles/{auth uid}` document in Firestore Console with the matching
    email, `role: "ADMIN"`, and `status: "ACTIVE"`. Do not allow public
@@ -44,3 +45,9 @@ not rely on client-side validation for these controls.
 The current app still uses demo username/PIN authentication and localStorage.
 Firebase Authentication should replace those demo credentials with
 email/password; do not store passwords or PINs in Firestore.
+
+The Firebase project must exist before the client can be connected. After
+creating it, register the web app and keep its public Firebase web config
+available for the client integration. Firebase web config is not a substitute
+for Firestore rules; never add a service-account key or Admin SDK credential
+to the client.
