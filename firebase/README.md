@@ -1,10 +1,7 @@
 # Firebase setup
 
-The app currently runs from local browser storage and demo accounts. These
-rules and instructions prepare the Firebase backend; they do not connect the
-app or upload any data. Do not publish the app as an online production system
-until the Firebase client integration and the authorization checks have been
-implemented and tested.
+The app is connected to Firebase Authentication and Firestore. Configure and
+deploy backend rules and functions before enabling production use.
 
 ## Create the Firebase project
 
@@ -56,6 +53,7 @@ Before deploying mobile sign-in:
 3. Configure `FIREBASE_WEB_API_KEY` when prompted for the Cloud Functions
    parameter. Use the project's Firebase web API key; it is a client API key,
    not a service-account credential.
+4. Ensure the project is on a Firebase plan that supports Cloud Functions.
 
 Do not disable App Check or expose a phone-to-email lookup from the client.
 Passwords remain managed by Firebase Authentication and are never stored in
