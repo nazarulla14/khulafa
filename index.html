@@ -59,6 +59,7 @@
         const auth = getAuth(firebaseApp);
         const db = getFirestore(firebaseApp);
         window.firebaseAuthReady = true;
+        window.firebaseSignOut = () => signOut(auth);
 
         async function loadCloudProfile() {
             const user = auth.currentUser;
@@ -2015,10 +2016,13 @@
         function logoutUser() {
             appState.currentUserId = null;
             saveState();
+            if (window.firebaseSignOut) window.firebaseSignOut();
             document.getElementById('main-app').classList.add('hidden');
             document.getElementById('login-screen').classList.remove('hidden');
-            document.getElementById('login-username').value = '';
-            document.getElementById('login-pin').value = '';
+            const loginEmail = document.getElementById('login-email');
+            const loginPassword = document.getElementById('login-password');
+            if (loginEmail) loginEmail.value = '';
+            if (loginPassword) loginPassword.value = '';
             document.getElementById('login-status-banner').classList.add('hidden');
             applyTranslations();
             switchAuthTab('login');
