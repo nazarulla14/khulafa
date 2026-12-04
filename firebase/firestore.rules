@@ -138,12 +138,7 @@ service cloud.firestore {
           && resource.data.branchId == profile().branchId
           && (profile().role == 'SUPERVISOR'
             || resource.data.actorId == request.auth.uid));
-      allow create: if activeUser()
-        && request.resource.data.actorId == request.auth.uid
-        && request.resource.data.actorName == profile().fullName
-        && (request.resource.data.branchId == null
-          || canAccessBranch(request.resource.data.branchId));
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
   }
 }
