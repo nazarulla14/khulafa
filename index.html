@@ -32,9 +32,11 @@
             getAuth,
             createUserWithEmailAndPassword,
             signInWithEmailAndPassword,
+            signInWithCustomToken,
             signOut,
             onAuthStateChanged
         } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
+        import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
         import {
             getFirestore,
             doc,
@@ -58,8 +60,17 @@
         const firebaseApp = initializeApp(firebaseConfig);
         const auth = getAuth(firebaseApp);
         const db = getFirestore(firebaseApp);
+        const functions = getFunctions(firebaseApp, 'asia-southeast1');
+        const signInWithMobile = httpsCallable(functions, 'signInWithMobile');
         window.firebaseAuthReady = true;
         window.firebaseSignOut = () => signOut(auth);
+
+        function normalizeMobile(value) {
+            const digits = value.replace(/\D/g, '');
+            if (value.trim().startsWith('+')) return `+${digits}`;
+            if (digits.startsWith('0')) return `+60${digits.slice(1)}`;
+            return `+${digits}`;
+        }
 
         async function loadCloudProfile() {
             const user = auth.currentUser;
@@ -106,14 +117,22 @@
             loginForm?.addEventListener('submit', async (event) => {
                 event.preventDefault();
                 event.stopImmediatePropagation();
-                const email = document.getElementById('login-email').value.trim();
+                const identifier = document.getElementById('login-identifier').value.trim();
                 const password = document.getElementById('login-password').value;
                 const banner = document.getElementById('login-status-banner');
                 banner.classList.remove('hidden');
                 banner.className = 'rounded-xl p-3 text-xs font-bold bg-gray-50 text-gray-700 border border-gray-200';
                 banner.textContent = 'Signing in...';
                 try {
-                    await signInWithEmailAndPassword(auth, email, password);
+                    if (identifier.includes('@')) {
+                        await signInWithEmailAndPassword(auth, identifier, password);
+                    } else {
+                        const result = await signInWithMobile({
+                            mobile: normalizeMobile(identifier),
+                            password
+                        });
+                        await signInWithCustomToken(auth, result.data.customToken);
+                    }
                     const loaded = await loadCloudProfile();
                     if (!loaded) {
                         await signOut(auth);
@@ -126,7 +145,8 @@
                     }
                 } catch (error) {
                     banner.textContent = error.code === 'auth/invalid-credential'
-                        ? 'Invalid email or password.'
+                        || error.code === 'functions/unauthenticated'
+                        ? 'Invalid email/mobile or password.'
                         : 'Login failed. Please try again.';
                     banner.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
                 }
@@ -138,11 +158,12 @@
                 const name = document.getElementById('reg-name').value.trim();
                 const email = document.getElementById('reg-email').value.trim();
                 const password = document.getElementById('reg-password').value;
-                const mobile = document.getElementById('reg-mobile').value.trim();
+                const mobileInput = document.getElementById('reg-mobile').value.trim();
+                const mobile = normalizeMobile(mobileInput);
                 const username = document.getElementById('reg-username').value.trim().toLowerCase().replace(/\s+/g, '');
                 const fb = document.getElementById('signup-feedback');
                 fb.classList.remove('hidden');
-                if (!name || !email || password.length < 6 || !username || !/^\+?[0-9]{8,15}$/.test(mobile)) {
+                if (!name || !email || password.length < 6 || !username || !/^\+?[0-9]{8,15}$/.test(mobileInput)) {
                     fb.textContent = 'Enter name, email, mobile number, username and a password with at least 6 characters.';
                     fb.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
                     return;
@@ -322,17 +343,13 @@
                     </h3>
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label class="block text-[11px] font-bold text-gray-600 mb-1">Email</label>
-                            <input type="email" id="login-email" placeholder="name@example.com" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
+                            <label class="block text-[11px] font-bold text-gray-600 mb-1" data-i18n="lbl_login_identifier">Email or Mobile Number</label>
+                            <input type="text" id="login-identifier" placeholder="name@example.com or +60123456789" autocomplete="username" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                         </div>
                         <div>
                             <label class="block text-[11px] font-bold text-gray-600 mb-1">Password</label>
                             <input type="password" id="login-password" placeholder="••••••••" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                         </div>
-                    </div>
-                    <div>
-                        <label class="block text-[11px] font-bold text-gray-600 mb-1" data-i18n="lbl_login_mobile">Mobile Number (optional)</label>
-                        <input type="tel" id="login-mobile" inputmode="tel" placeholder="+60123456789" class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                     </div>
                     <div id="login-status-banner" class="hidden rounded-xl p-3 text-xs font-bold"></div>
                     <button type="submit" class="w-full bg-burgundy hover:bg-burgundy-dark text-white font-extrabold py-3.5 rounded-2xl shadow-md text-sm flex items-center justify-center gap-2 tap-press transition">
@@ -1205,7 +1222,7 @@
                 tab_login: 'உள்நுழைவு (Login)',
                 tab_signup: 'புதிய பதிவு (Sign Up)',
                 login_heading: 'Email மற்றும் Password மூலம் உள்நுழையவும்',
-                lbl_login_mobile: 'மொபைல் எண் (விருப்பத்தேர்வு)',
+                lbl_login_identifier: 'மின்னஞ்சல் அல்லது மொபைல் எண்',
                 lbl_user_id: 'பயனர் ஐடி (User ID)',
                 lbl_pin: '4-இலக்க PIN',
                 btn_login: 'உள்நுழைக (Login)',
@@ -1323,7 +1340,7 @@
                 tab_login: 'Login',
                 tab_signup: 'Sign Up',
                 login_heading: 'Sign in with Email & Password',
-                lbl_login_mobile: 'Mobile Number (optional)',
+                lbl_login_identifier: 'Email or Mobile Number',
                 lbl_user_id: 'User ID',
                 lbl_pin: '4-Digit PIN',
                 btn_login: 'Login',
@@ -1441,7 +1458,7 @@
                 tab_login: 'Log Masuk',
                 tab_signup: 'Daftar Baru',
                 login_heading: 'Log masuk dengan Email & Password',
-                lbl_login_mobile: 'Nombor Telefon (pilihan)',
+                lbl_login_identifier: 'E-mel atau Nombor Telefon',
                 lbl_user_id: 'ID Pengguna',
                 lbl_pin: 'PIN 4-Digit',
                 btn_login: 'Log Masuk',
@@ -2032,9 +2049,9 @@
             if (window.firebaseSignOut) window.firebaseSignOut();
             document.getElementById('main-app').classList.add('hidden');
             document.getElementById('login-screen').classList.remove('hidden');
-            const loginEmail = document.getElementById('login-email');
+            const loginIdentifier = document.getElementById('login-identifier');
             const loginPassword = document.getElementById('login-password');
-            if (loginEmail) loginEmail.value = '';
+            if (loginIdentifier) loginIdentifier.value = '';
             if (loginPassword) loginPassword.value = '';
             document.getElementById('login-status-banner').classList.add('hidden');
             applyTranslations();
