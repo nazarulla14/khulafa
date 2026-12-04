@@ -1,0 +1,16 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Retry Desktop Android release launcher",
+			"type": "shell",
+			"command": "C:\\Windows\\System32\\cmd.exe",
+			"args": [
+				"/c",
+				"C:\\Users\\x260-admin\\Desktop\\khulafa\\Sign Android test bundle.bat"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		}
+	]
+}
