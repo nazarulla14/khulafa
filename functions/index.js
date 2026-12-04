@@ -465,6 +465,8 @@ exports.migrateLegacyInventory = onCall(
           createdByName: actorName,
           createdAt,
           legacySourceId: snapshot.sourceId,
+          legacyCreatedBy: record.entry.legacyCreatedBy,
+          legacyCreatedByName: record.entry.legacyCreatedByName,
           ...(record.type === 'INWARD'
             ? { invoiceNo: record.entry.invoiceNo }
             : { note: record.entry.note })
