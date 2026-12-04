@@ -15,8 +15,8 @@ implemented and tested.
 3. In **Authentication → Sign-in method**, enable **Email/Password**.
 4. Create a **Cloud Firestore** database.
 5. Install the Firebase CLI locally, sign in, select your project with
-   `firebase use --add`, and deploy the checked-in rules from the repository
-   root with `firebase deploy --only firestore:rules`.
+   `firebase use --add`, and deploy the checked-in rules and function from the
+   repository root.
 6. Create the first administrator account in Firebase Authentication. Create
    its `profiles/{auth uid}` document in Firestore Console with the matching
    email, `role: "ADMIN"`, and `status: "ACTIVE"`. Do not allow public
@@ -42,9 +42,24 @@ outward entries from overselling stock. Before production, move those checks
 to trusted Cloud Functions or another server-side transactional backend; do
 not rely on client-side validation for these controls.
 
-The current app still uses demo username/PIN authentication and localStorage.
-Firebase Authentication should replace those demo credentials with
-email/password; do not store passwords or PINs in Firestore.
+Users can sign in with email/password directly or mobile/password through the
+`signInWithMobile` callable function. Mobile sign-in resolves the profile on
+the server, verifies the password with Firebase Authentication, then returns a
+custom token; it does not expose profile email addresses to the client.
+
+Before deploying mobile sign-in:
+
+1. Add a reCAPTCHA v3 site key for the app's domains in Firebase App Check and
+   set `appCheckSiteKey` in the Firebase initialization block in `index.html`.
+   The callable function requires a valid App Check token.
+2. Deploy with `firebase deploy --only firestore:rules,functions`.
+3. Configure `FIREBASE_WEB_API_KEY` when prompted for the Cloud Functions
+   parameter. Use the project's Firebase web API key; it is a client API key,
+   not a service-account credential.
+
+Do not disable App Check or expose a phone-to-email lookup from the client.
+Passwords remain managed by Firebase Authentication and are never stored in
+Firestore.
 
 The Firebase project must exist before the client can be connected. After
 creating it, register the web app and keep its public Firebase web config
