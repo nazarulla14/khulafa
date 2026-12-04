@@ -35,6 +35,17 @@ service cloud.firestore {
           && activeBranch(branchId));
     }
 
+    function canReadEntry(data) {
+      return activeAdmin()
+        || (activeUser()
+          && profile().branchId == data.branchId
+          && activeBranch(data.branchId)
+          && (
+            profile().role == 'SUPERVISOR'
+            || (profile().role == 'CASHIER' && data.createdBy == request.auth.uid)
+          ));
+    }
+
     function canManageEntry(data) {
       return activeAdmin()
         || (activeUser()
@@ -70,14 +81,27 @@ service cloud.firestore {
     match /profiles/{userId} {
       allow create: if signedIn()
         && request.auth.uid == userId
+        && request.resource.data.keys().hasAll([
+          'email', 'username', 'fullName', 'role', 'branchId',
+          'status', 'lang', 'limits', 'createdAt'
+        ])
         && request.resource.data.keys().hasOnly([
           'email', 'username', 'fullName', 'role', 'branchId',
           'status', 'lang', 'limits', 'createdAt'
         ])
         && request.resource.data.email == request.auth.token.email
+        && request.resource.data.username is string
+        && request.resource.data.username.size() > 0
+        && request.resource.data.fullName is string
+        && request.resource.data.fullName.size() > 0
         && request.resource.data.role == 'CASHIER'
         && request.resource.data.branchId == null
-        && request.resource.data.status == 'PENDING';
+        && request.resource.data.status == 'PENDING'
+        && request.resource.data.lang in ['ta', 'en', 'bm']
+        && request.resource.data.limits.maxSingleRM == 500
+        && request.resource.data.limits.dailyMaxRM == 1500
+        && request.resource.data.limits.editWindowHours == 24
+        && request.resource.data.createdAt == request.time;
 
       allow read: if signedIn()
         && (request.auth.uid == userId || activeAdmin());
@@ -91,37 +115,48 @@ service cloud.firestore {
     }
 
     match /branches/{branchId} {
-      allow read: if activeUser();
+      allow read: if activeAdmin()
+        || (activeUser() && profile().branchId == branchId);
       allow create, update, delete: if activeAdmin();
     }
 
     match /inwardEntries/{entryId} {
-      allow read: if resource != null && canAccessBranch(resource.data.branchId);
+      allow read: if canReadEntry(resource.data);
       allow create: if activeUser()
         && canAccessBranch(request.resource.data.branchId)
-        && validEntry(request.resource.data);
+        && validEntry(request.resource.data)
+        && request.resource.data.createdByName == profile().fullName;
       allow update: if canManageEntry(resource.data)
         && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.createdAt == resource.data.createdAt;
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.date == resource.data.date;
       allow delete: if canManageEntry(resource.data);
     }
 
     match /outwardEntries/{entryId} {
-      allow read: if resource != null && canAccessBranch(resource.data.branchId);
+      allow read: if canReadEntry(resource.data);
       allow create: if activeUser()
         && canAccessBranch(request.resource.data.branchId)
-        && validEntry(request.resource.data);
+        && validEntry(request.resource.data)
+        && request.resource.data.createdByName == profile().fullName;
       allow update: if canManageEntry(resource.data)
         && request.resource.data.createdBy == resource.data.createdBy
-        && request.resource.data.createdAt == resource.data.createdAt;
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.branchId == resource.data.branchId
+        && request.resource.data.date == resource.data.date;
       allow delete: if canManageEntry(resource.data);
     }
 
     match /auditLogs/{logId} {
       allow read: if activeAdmin()
-        || (activeUser() && resource.data.branchId == profile().branchId);
+        || (activeUser()
+          && resource.data.branchId == profile().branchId
+          && (profile().role == 'SUPERVISOR'
+            || resource.data.actorId == request.auth.uid));
       allow create: if activeUser()
         && request.resource.data.actorId == request.auth.uid
+        && request.resource.data.actorName == profile().fullName
         && (request.resource.data.branchId == null
           || canAccessBranch(request.resource.data.branchId));
       allow update, delete: if false;
