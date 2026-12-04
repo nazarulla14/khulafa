@@ -138,11 +138,12 @@
                 const name = document.getElementById('reg-name').value.trim();
                 const email = document.getElementById('reg-email').value.trim();
                 const password = document.getElementById('reg-password').value;
+                const mobile = document.getElementById('reg-mobile').value.trim();
                 const username = document.getElementById('reg-username').value.trim().toLowerCase().replace(/\s+/g, '');
                 const fb = document.getElementById('signup-feedback');
                 fb.classList.remove('hidden');
-                if (!name || !email || password.length < 6 || !username) {
-                    fb.textContent = 'Enter name, email, username and a password with at least 6 characters.';
+                if (!name || !email || password.length < 6 || !username || !/^\+?[0-9]{8,15}$/.test(mobile)) {
+                    fb.textContent = 'Enter name, email, mobile number, username and a password with at least 6 characters.';
                     fb.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
                     return;
                 }
@@ -152,6 +153,7 @@
                         email,
                         username,
                         fullName: name,
+                        mobile,
                         role: 'CASHIER',
                         branchId: null,
                         status: 'PENDING',
