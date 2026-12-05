@@ -1,11 +1,4 @@
 {
-  "functions": {
-    "source": "functions",
-    "codebase": "default"
-  },
-  "firestore": {
-    "rules": "firebase/firestore.rules"
-  },
   "hosting": {
     "public": "www",
     "ignore": [
