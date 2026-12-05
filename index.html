@@ -33,6 +33,7 @@
             createUserWithEmailAndPassword,
             signInWithEmailAndPassword,
             signInWithCustomToken,
+            sendEmailVerification,
             signOut,
             onAuthStateChanged
         } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
@@ -74,10 +75,15 @@
         }
         const functions = getFunctions(firebaseApp, 'asia-southeast1');
         const signInWithMobile = httpsCallable(functions, 'signInWithMobile');
+        const bootstrapSuperAdmin = httpsCallable(functions, 'bootstrapSuperAdmin');
         const mutateInventory = httpsCallable(functions, 'mutateInventory');
         const migrateLegacyInventory = httpsCallable(functions, 'migrateLegacyInventory');
         window.firebaseAuthReady = true;
         window.firebaseSignOut = () => signOut(auth);
+        window.firebaseBootstrapSuperAdmin = async () => {
+            const result = await bootstrapSuperAdmin();
+            return result.data;
+        };
         window.firebaseMutateInventory = async (data) => {
             const result = await mutateInventory(data);
             return result.data;
@@ -140,7 +146,7 @@
             if (profile.status !== 'ACTIVE') return { profile, pending: true };
             captureLegacyBackup();
 
-            const isAdmin = profile.role === 'ADMIN';
+            const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(profile.role);
             const branchRequest = isAdmin
                 ? getDocs(collection(db, 'branches')).then(snapshot =>
                     snapshot.docs.map(branch => ({ id: branch.id, ...branch.data() })))
@@ -229,6 +235,21 @@
                         });
                         await signInWithCustomToken(auth, result.data.customToken);
                     }
+                    let bootstrapResult = null;
+                    if (appCheckSiteKey) {
+                        try {
+                            bootstrapResult = await window.firebaseBootstrapSuperAdmin();
+                        } catch (error) {
+                            if (error.code !== 'functions/not-found') throw error;
+                        }
+                    }
+                    if (bootstrapResult?.verificationRequired) {
+                        await sendEmailVerification(auth.currentUser);
+                        await signOut(auth);
+                        banner.textContent = 'Verify the email link we sent, then sign in again to activate Super Admin access.';
+                        banner.className = 'rounded-xl p-3 text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300';
+                        return;
+                    }
                     const loaded = await loadCloudProfile();
                     if (!loaded) {
                         await signOut(auth);
@@ -243,6 +264,8 @@
                     banner.textContent = error.code === 'auth/invalid-credential'
                         || error.code === 'functions/unauthenticated'
                         ? 'Invalid email/mobile or password.'
+                        : error.code === 'functions/failed-precondition'
+                            ? error.message
                         : 'Login failed. Please try again.';
                     banner.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
                 }
@@ -1027,6 +1050,7 @@
                                         <option value="CASHIER">CASHIER</option>
                                         <option value="SUPERVISOR">SUPERVISOR</option>
                                         <option value="ADMIN">ADMIN</option>
+                                        <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                                     </select>
                                 </div>
                                 <div>
@@ -1216,6 +1240,7 @@
                             <option value="CASHIER">CASHIER</option>
                             <option value="SUPERVISOR">SUPERVISOR</option>
                             <option value="ADMIN">ADMIN</option>
+                            <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                         </select>
                     </div>
                     <div>
@@ -1904,6 +1929,10 @@
             return appState.users.find(u => u.id === appState.currentUserId) || null;
         }
 
+        function isAdminRole(role) {
+            return role === 'ADMIN' || role === 'SUPER_ADMIN';
+        }
+
         function getActiveBranches() {
             return appState.branches.filter(b => (b.status || 'ACTIVE') === 'ACTIVE');
         }
@@ -1948,7 +1977,7 @@
         }
 
         function validateEntryLimits(user, amountRM, dateStr) {
-            if (!user || user.role === 'ADMIN') return { ok: true };
+            if (!user || isAdminRole(user.role)) return { ok: true };
             const lim = { ...DEFAULT_LIMITS, ...(user.limits || {}) };
             if (amountRM > lim.maxSingleRM) {
                 return {
@@ -1969,7 +1998,7 @@
         function canEditOrDeleteEntry(entry) {
             const user = getCurrentUser();
             if (!user) return false;
-            if (user.role === 'ADMIN') return true;
+            if (isAdminRole(user.role)) return true;
             if (user.role === 'SUPERVISOR' && entry.branchId !== user.branchId) return false;
             if (user.role === 'CASHIER' && (entry.createdBy !== user.id || entry.branchId !== user.branchId)) return false;
 
@@ -1986,7 +2015,7 @@
         function getVisibleBranchIds() {
             const user = getCurrentUser();
             if (!user) return [];
-            if (user.role === 'ADMIN') {
+            if (isAdminRole(user.role)) {
                 return appState.adminBranchFilter === 'ALL'
                     ? appState.branches.map(b => b.id)
                     : [appState.adminBranchFilter];
@@ -2157,7 +2186,7 @@
                 showToast('Account is not ACTIVE.', 'error');
                 return;
             }
-            if (user.role !== 'ADMIN') {
+            if (!isAdminRole(user.role)) {
                 const br = appState.branches.find(b => b.id === user.branchId);
                 if (br && br.status === 'INACTIVE') {
                     showToast('Assigned branch is INACTIVE.', 'error');
@@ -2193,7 +2222,7 @@
                 banner.classList.remove('hidden');
                 return;
             }
-            if (matched.role !== 'ADMIN') {
+            if (!isAdminRole(matched.role)) {
                 const br = appState.branches.find(b => b.id === matched.branchId);
                 if (br && br.status === 'INACTIVE') {
                     banner.textContent = 'Branch is INACTIVE. Contact Admin.';
@@ -2238,7 +2267,7 @@
             const bottomGrid = document.getElementById('bottom-nav-grid');
             const dashBranchBtn = document.getElementById('dash-add-branch-shortcut');
 
-            if (user.role === 'ADMIN') {
+            if (isAdminRole(user.role)) {
                 adminNavTab.classList.remove('hidden');
                 bottomGrid.classList.remove('grid-cols-4');
                 bottomGrid.classList.add('grid-cols-5');
@@ -2265,13 +2294,13 @@
 
             document.getElementById('header-role-badge').textContent = user.role;
             document.getElementById('header-user-branch-info').textContent =
-                user.role === 'ADMIN'
+                isAdminRole(user.role)
                     ? `${user.name} • ${t('all_branches_label')}`
                     : `${user.name} • ${getBranchName(user.branchId)}`;
 
             // Limit Progress Strip for Non-Admin Users
             const limitStrip = document.getElementById('user-limit-strip');
-            if (user.role !== 'ADMIN') {
+            if (!isAdminRole(user.role)) {
                 limitStrip.classList.remove('hidden');
                 const lim = { ...DEFAULT_LIMITS, ...(user.limits || {}) };
                 const usedToday = getUserDailyUsedRM(user.id);
@@ -2308,7 +2337,7 @@
             const pendingBanner = document.getElementById('admin-pending-alert');
             const navPendingDot = document.getElementById('nav-pending-dot');
 
-            if (user.role === 'ADMIN') {
+            if (isAdminRole(user.role)) {
                 adminBar.classList.remove('hidden');
                 document.getElementById('admin-branch-pills').innerHTML = [
                     `<button onclick="setAdminBranchFilter('ALL')" class="px-3 py-1 rounded-full text-[11px] font-black whitespace-nowrap ${appState.adminBranchFilter === 'ALL' ? 'bg-gold text-burgundy-dark' : 'bg-white/10 text-white'}">${t('all_branches_label')} (${appState.branches.length})</button>`,
@@ -2332,11 +2361,11 @@
             }
 
             document.getElementById('scope-banner-text').textContent =
-                user.role === 'ADMIN' ? getBranchName(appState.adminBranchFilter) : getBranchName(user.branchId);
+                isAdminRole(user.role) ? getBranchName(appState.adminBranchFilter) : getBranchName(user.branchId);
             document.getElementById('scope-user-pill').textContent = user.username.toUpperCase();
 
             // Branch Dropdowns
-            const usableBranches = user.role === 'ADMIN' ? getActiveBranches() : appState.branches.filter(b => b.id === user.branchId);
+            const usableBranches = isAdminRole(user.role) ? getActiveBranches() : appState.branches.filter(b => b.id === user.branchId);
             const branchOptionsHtml = usableBranches.map(b => `<option value="${b.id}">${b.name}</option>`).join('');
             const inBranchSel = document.getElementById('in-branch');
             const outBranchSel = document.getElementById('out-branch');
@@ -2369,7 +2398,7 @@
             document.getElementById('dash-low-badge').textContent = lowStockItems.length;
 
             // Branch Summary Cards
-            const branchesToShow = user.role === 'ADMIN' ? appState.branches : appState.branches.filter(b => b.id === user.branchId);
+            const branchesToShow = isAdminRole(user.role) ? appState.branches : appState.branches.filter(b => b.id === user.branchId);
             document.getElementById('dash-branch-summary').innerHTML = branchesToShow.map(b => {
                 const bIn = appState.inwardEntries.filter(e => e.branchId === b.id).reduce((s, e) => s + e.qty * e.rate, 0);
                 const bOut = appState.outwardEntries.filter(e => e.branchId === b.id).reduce((s, e) => s + e.qty * e.rate, 0);
@@ -2403,7 +2432,7 @@
             document.getElementById('product-datalist').innerHTML = visStock.map(i => `<option value="${i.product}">`).join('');
             const outProdSelect = document.getElementById('out-product');
             const prevOutProd = outProdSelect.value;
-            const outBranchId = outBranchSel.value || (user.role === 'ADMIN' ? appState.branches[0]?.id : user.branchId);
+            const outBranchId = outBranchSel.value || (isAdminRole(user.role) ? appState.branches[0]?.id : user.branchId);
             const branchStockRows = computeStockForBranch(outBranchId);
 
             outProdSelect.innerHTML = branchStockRows.map(r => `
@@ -2468,7 +2497,7 @@
             document.getElementById('stock-total-value-label').textContent = formatRM(totalStockVal);
             renderStockCards(visStock);
 
-            if (user.role === 'ADMIN') {
+            if (isAdminRole(user.role)) {
                 renderAdminPanel();
             }
         }
@@ -2536,7 +2565,7 @@
 
             // User Limits Cards
             document.getElementById('admin-user-limits-list').innerHTML = appState.users
-                .filter(u => u.role !== 'ADMIN')
+                .filter(u => !isAdminRole(u.role))
                 .map(u => {
                     const lim = { ...DEFAULT_LIMITS, ...(u.limits || {}) };
                     const usedToday = getUserDailyUsedRM(u.id);
@@ -2877,7 +2906,7 @@
         // Branches & Users Admin Handlers
         document.getElementById('form-add-branch').addEventListener('submit', function (e) {
             e.preventDefault();
-            if (getCurrentUser()?.role !== 'ADMIN') return;
+            if (!isAdminRole(getCurrentUser()?.role)) return;
             const name = document.getElementById('new-branch-name').value.trim();
             const code = document.getElementById('new-branch-code').value.trim().toUpperCase();
             const address = document.getElementById('new-branch-address').value.trim();
@@ -2945,7 +2974,7 @@
         }
 
         function goToAdminBranchForm() {
-            if (getCurrentUser()?.role !== 'ADMIN') return;
+            if (!isAdminRole(getCurrentUser()?.role)) return;
             switchView('admin');
             setTimeout(() => document.getElementById('new-branch-name')?.focus(), 150);
         }
@@ -2993,11 +3022,11 @@
 
         document.getElementById('form-add-user').addEventListener('submit', function (e) {
             e.preventDefault();
-            if (getCurrentUser()?.role !== 'ADMIN') return;
+            if (!isAdminRole(getCurrentUser()?.role)) return;
             const name = document.getElementById('new-user-name').value.trim();
             const username = document.getElementById('new-user-username').value.trim().toLowerCase().replace(/\s+/g, '');
             const role = document.getElementById('new-user-role').value;
-            const branchId = role === 'ADMIN' ? 'ALL' : document.getElementById('new-user-branch').value;
+            const branchId = isAdminRole(role) ? 'ALL' : document.getElementById('new-user-branch').value;
             const pin = document.getElementById('new-user-pin').value.trim();
 
             if (!name || !username || !/^\d{4}$/.test(pin) || appState.users.some(u => u.username.toLowerCase() === username)) return;
@@ -3032,7 +3061,7 @@
             u.name = document.getElementById('edit-user-name').value.trim();
             u.role = document.getElementById('edit-user-role').value;
             u.pin = pin;
-            u.branchId = u.role === 'ADMIN' ? 'ALL' : document.getElementById('edit-user-branch').value;
+            u.branchId = isAdminRole(u.role) ? 'ALL' : document.getElementById('edit-user-branch').value;
             u.status = document.getElementById('edit-user-status').value;
             addAuditLog('USER UPDATED', `${u.username} (${u.role}, ${u.status})`, u.branchId === 'ALL' ? appState.branches[0].id : u.branchId);
             saveState();
@@ -3042,7 +3071,7 @@
 
         // Navigation, Filters, WhatsApp, CSV & Reset
         function switchView(tabName) {
-            if (tabName === 'admin' && getCurrentUser()?.role !== 'ADMIN') return;
+            if (tabName === 'admin' && !isAdminRole(getCurrentUser()?.role)) return;
             document.querySelectorAll('.app-view').forEach(v => v.classList.add('hidden'));
             document.getElementById(`view-${tabName}`).classList.remove('hidden');
 
@@ -3091,7 +3120,7 @@
             const stock = getCombinedVisibleStock();
             const totalVal = stock.reduce((s, i) => s + i.value, 0);
             let msg = `*KHULAFA since 1957*\n`;
-            msg += `${user.role === 'ADMIN' ? getBranchName(appState.adminBranchFilter) : getBranchName(user.branchId)}\n`;
+            msg += `${isAdminRole(user.role) ? getBranchName(appState.adminBranchFilter) : getBranchName(user.branchId)}\n`;
             msg += `Date: ${new Date().toLocaleDateString('en-MY')}\n`;
             msg += `*Total stock value: ${formatRM(totalVal)}*\n------------------\n`;
             stock.forEach((item, i) => {
@@ -3143,7 +3172,7 @@
             const button = document.getElementById('legacy-migration-button');
             const status = document.getElementById('legacy-migration-status');
             const currentUser = getCurrentUser();
-            if (currentUser?.role !== 'ADMIN') {
+            if (!isAdminRole(currentUser?.role)) {
                 status.textContent = 'Only an Admin can import legacy inventory.';
                 return;
             }
