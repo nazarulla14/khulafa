@@ -1,0 +1,3 @@
+[build]
+  command = "node scripts/copy-web.mjs"
+  publish = "www"
