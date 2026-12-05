@@ -73,6 +73,7 @@ function branchFromRow(row) {
 function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins }) {
   const app = express();
   const origins = new Set(allowedOrigins);
+  let lastRateLimitCleanup = 0;
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: MAX_BODY_BYTES }));
@@ -121,8 +122,8 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
     return result.rows[0] || null;
   }
 
-  async function requireActiveProfile(uid, client = pool) {
-    const profile = await getProfile(client, uid);
+  async function requireActiveProfile(uid, client = pool, lock = false) {
+    const profile = await getProfile(client, uid, lock);
     if (!profile || profile.status !== 'ACTIVE') {
       throw new ApiError(403, 'An active account is required.');
     }
@@ -130,7 +131,7 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
   }
 
   async function requireAdmin(uid, client = pool) {
-    const profile = await requireActiveProfile(uid, client);
+    const profile = await requireActiveProfile(uid, client, client !== pool);
     if (!isAdmin(profile.role)) throw new ApiError(403, 'Only an Admin can perform this action.');
     return profile;
   }
@@ -158,6 +159,12 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
     const limiter = await pool.connect();
     try {
       await limiter.query('BEGIN');
+      if (Date.now() - lastRateLimitCleanup > 60 * 60 * 1000) {
+        await limiter.query(
+          "DELETE FROM auth_rate_limits WHERE window_start < now() - interval '1 day'"
+        );
+        lastRateLimitCleanup = Date.now();
+      }
       const rateKeys = [
         { raw: `phone:${digits}`, limit: 10 },
         { raw: `ip:${req.ip || 'unknown'}`, limit: 50 }
@@ -248,9 +255,11 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
   app.post('/api/auth/bootstrap-super-admin', route(async (req, res) => {
     const email = req.identity.email;
     if (!initialSuperAdminEmail || typeof email !== 'string'
-      || email.trim().toLowerCase() !== initialSuperAdminEmail.trim().toLowerCase()
-      || req.identity.email_verified !== true) {
-      return res.json({ promoted: false, verificationRequired: req.identity.email_verified !== true });
+      || email.trim().toLowerCase() !== initialSuperAdminEmail.trim().toLowerCase()) {
+      return res.json({ promoted: false });
+    }
+    if (req.identity.email_verified !== true) {
+      return res.json({ promoted: false, verificationRequired: true });
     }
     const client = await pool.connect();
     try {
@@ -333,6 +342,18 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
         time: row.created_at.toISOString()
       }))
     });
+  }));
+
+  app.patch('/api/profile', route(async (req, res) => {
+    if (!['ta', 'en', 'bm'].includes(req.body.lang)) throw new ApiError(400, 'Unsupported language.');
+    const result = await pool.query(
+      `UPDATE profiles SET lang = $1, updated_at = now()
+       WHERE id = $2 AND status = 'ACTIVE'
+       RETURNING id, email, username, full_name, mobile, role, branch_id, status, lang, limits`,
+      [req.body.lang, req.identity.uid]
+    );
+    if (!result.rowCount) throw new ApiError(403, 'An active account is required.');
+    res.json({ profile: profileFromRow(result.rows[0]) });
   }));
 
   app.post('/api/inventory', route(async (req, res) => {
@@ -515,8 +536,10 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       const requestedBranch = req.body.branchId === undefined ? target.branch_id : req.body.branchId;
       const requestedLimits = req.body.limits ?? target.limits ?? DEFAULT_LIMITS;
       const requestedName = req.body.fullName === undefined ? target.full_name : String(req.body.fullName).trim();
+      const requestedLang = req.body.lang ?? target.lang;
       if (!['ADMIN', 'SUPER_ADMIN', 'SUPERVISOR', 'CASHIER'].includes(requestedRole)
         || !['PENDING', 'ACTIVE', 'DISABLED'].includes(requestedStatus)
+        || !['ta', 'en', 'bm'].includes(requestedLang)
         || !requestedName || requestedName.length > 120
         || (requestedBranch !== null && (typeof requestedBranch !== 'string' || !requestedBranch))) {
         throw new ApiError(400, 'Invalid account role, status, or branch.');
@@ -559,14 +582,14 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       }
       const updated = await client.query(
         `UPDATE profiles
-         SET full_name = $1, role = $2, status = $3, branch_id = $4, limits = $5, updated_at = now()
-         WHERE id = $6
+         SET full_name = $1, role = $2, status = $3, branch_id = $4, limits = $5, lang = $6, updated_at = now()
+         WHERE id = $7
          RETURNING id, email, username, full_name, mobile, role, branch_id, status, lang, limits`,
         [requestedName, requestedRole, requestedStatus, requestedBranch, {
           maxSingleRM: Number(requestedLimits.maxSingleRM),
           dailyMaxRM: Number(requestedLimits.dailyMaxRM),
           editWindowHours: Number(requestedLimits.editWindowHours)
-        }, req.params.uid]
+        }, requestedLang, req.params.uid]
       );
       await writeAudit(client, actor, 'USER UPDATED',
         `${target.username} (${requestedRole}, ${requestedStatus})`, requestedBranch);
@@ -659,7 +682,7 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       if (!result.rowCount) throw new ApiError(409, 'Branch has records or assigned users. Set it inactive instead.');
       await writeAudit(client, actor, 'BRANCH DELETED', `Branch ${req.params.id} removed.`);
       await client.query('COMMIT');
-      res.sendStatus(204);
+      res.json({ deleted: true });
     } catch (error) {
       await client.query('ROLLBACK');
       throw error;
@@ -698,6 +721,9 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       for (const branch of snapshot.branches) {
         if (existingBranches.has(branch.id) && existingBranches.get(branch.id).status !== 'ACTIVE') {
           throw new ApiError(412, `Branch ${branch.id} already exists but is inactive.`);
+        }
+        if (!existingBranches.has(branch.id) && branch.status !== 'ACTIVE') {
+          throw new ApiError(412, `Branch ${branch.id} is inactive in the legacy snapshot.`);
         }
         if (!existingBranches.has(branch.id)) {
           await client.query(
