@@ -12,6 +12,11 @@ function timestampOrNow(value) {
   return date;
 }
 
+function positiveNumberOr(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 async function readCollection(db, name) {
   const snapshot = await db.collection(name).get();
   return snapshot.docs.map(document => ({ id: document.id, ...document.data() }));
@@ -77,9 +82,12 @@ async function migrate({ db, pool }) {
         ['ta', 'en', 'bm'].includes(profile.lang) ? profile.lang : 'ta',
         profile.limits && typeof profile.limits === 'object'
           ? {
-            maxSingleRM: Number(profile.limits.maxSingleRM) || DEFAULT_LIMITS.maxSingleRM,
-            dailyMaxRM: Number(profile.limits.dailyMaxRM) || DEFAULT_LIMITS.dailyMaxRM,
-            editWindowHours: Number(profile.limits.editWindowHours) || DEFAULT_LIMITS.editWindowHours
+            maxSingleRM: positiveNumberOr(profile.limits.maxSingleRM, DEFAULT_LIMITS.maxSingleRM),
+            dailyMaxRM: positiveNumberOr(profile.limits.dailyMaxRM, DEFAULT_LIMITS.dailyMaxRM),
+            editWindowHours: Math.min(
+              8760,
+              Math.max(1, Math.round(positiveNumberOr(profile.limits.editWindowHours, DEFAULT_LIMITS.editWindowHours)))
+            )
           }
           : DEFAULT_LIMITS
       ]
@@ -139,7 +147,7 @@ async function migrate({ db, pool }) {
         branchIds.has(log.branchId) ? log.branchId : null,
         String(log.action || 'LEGACY EVENT'),
         String(log.detail || ''),
-        timestampOrNow(log.createdAt || log.time)
+        timestampOrNow(log.createdAt || Date.now())
       ]
     );
   }
