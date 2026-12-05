@@ -12,6 +12,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="theme-color" content="#6A0D23">
     <meta name="description" content="KHULAFA since 1957 Multi-Branch Restaurant Inventory & Account Management App (Tamil, English, Bahasa Malaysia)">
+    <meta name="render-api-url" content="">
 
     <!-- Dynamic PWA Icons & Manifest matching KHULAFA since 1957 Emblem -->
     <link rel="apple-touch-icon" id="apple-touch-icon-link" href="">
@@ -37,20 +38,6 @@
             signOut,
             onAuthStateChanged
         } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
-        import { getFunctions, httpsCallable } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-functions.js';
-        import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check.js';
-        import {
-            getFirestore,
-            doc,
-            getDoc,
-            setDoc,
-            serverTimestamp,
-            collection,
-            getDocs,
-            query,
-            where
-        } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-
         const firebaseConfig = {
             apiKey: "AIzaSyCJEuH_-guHf3Pd3n5OiASMH-RxMsuF-IQ",
             authDomain: "khulafa-group.firebaseapp.com",
@@ -63,34 +50,62 @@
 
         const firebaseApp = initializeApp(firebaseConfig);
         const auth = getAuth(firebaseApp);
-        const db = getFirestore(firebaseApp);
-        const appCheckSiteKey = '';
+        const renderApiUrl = (document.querySelector('meta[name="render-api-url"]')?.content || '').replace(/\/+$/, '');
         const legacyBackupKey = 'khulafa_legacy_inventory_backup_v1';
         const legacySourceKey = 'khulafa_legacy_inventory_source_v1';
-        if (appCheckSiteKey) {
-            initializeAppCheck(firebaseApp, {
-                provider: new ReCaptchaEnterpriseProvider(appCheckSiteKey),
-                isTokenAutoRefreshEnabled: true
-            });
-        }
-        const functions = getFunctions(firebaseApp, 'asia-southeast1');
-        const signInWithMobile = httpsCallable(functions, 'signInWithMobile');
-        const bootstrapSuperAdmin = httpsCallable(functions, 'bootstrapSuperAdmin');
-        const mutateInventory = httpsCallable(functions, 'mutateInventory');
-        const migrateLegacyInventory = httpsCallable(functions, 'migrateLegacyInventory');
+        let profileSignupInProgress = false;
         window.firebaseAuthReady = true;
-        window.firebaseSignOut = () => signOut(auth);
-        window.firebaseBootstrapSuperAdmin = async () => {
-            const result = await bootstrapSuperAdmin();
-            return result.data;
+        window.firebaseSignOut = async () => {
+            await signOut(auth);
+            window.cloudAppActive = false;
         };
-        window.firebaseMutateInventory = async (data) => {
-            const result = await mutateInventory(data);
-            return result.data;
-        };
-        window.firebaseMigrateLegacyInventory = async (data) => {
-            const result = await migrateLegacyInventory(data);
-            return result.data;
+
+        async function renderApi(path, options = {}) {
+            const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+            if (auth.currentUser) headers.Authorization = `Bearer ${await auth.currentUser.getIdToken()}`;
+            const response = await fetch(`${renderApiUrl}${path}`, {
+                ...options,
+                headers,
+                body: options.body === undefined ? undefined : JSON.stringify(options.body)
+            });
+            let result = {};
+            try {
+                result = await response.json();
+            } catch (error) {
+                if (response.ok) throw new Error('The server returned an invalid response.');
+            }
+            if (!response.ok) {
+                const apiError = new Error(result.error || 'The server could not complete the request.');
+                apiError.status = response.status;
+                throw apiError;
+            }
+            return result;
+        }
+
+        window.renderApiRequest = renderApi;
+        window.renderBootstrapSuperAdmin = () => renderApi('/api/auth/bootstrap-super-admin', { method: 'POST', body: {} });
+        window.renderMutateInventory = data => renderApi('/api/inventory', { method: 'POST', body: data });
+        window.renderMigrateLegacyInventory = data => renderApi('/api/admin/legacy-import', { method: 'POST', body: data });
+        window.renderReloadCloudProfile = async () => {
+            const data = await renderApi('/api/session');
+            const profile = data.profile;
+            if (profile.status !== 'ACTIVE') return { profile, pending: true };
+            captureLegacyBackup();
+            localStorage.removeItem(STORAGE_KEY);
+            window.cloudAppActive = true;
+            document.getElementById('reset-demo-card')?.classList.add('hidden');
+            appState.users = data.users;
+            appState.currentUserId = profile.id;
+            appState.adminBranchFilter = 'ALL';
+            appState.branches = data.branches;
+            appState.inwardEntries = data.inwardEntries;
+            appState.outwardEntries = data.outwardEntries;
+            appState.auditLogs = data.auditLogs;
+            appState.lang = profile.lang || 'ta';
+            saveState();
+            applyTranslations();
+            enterApp();
+            return { profile, pending: false };
         };
 
         function normalizeMobile(value) {
@@ -135,79 +150,7 @@
             }
         }
 
-        async function loadCloudProfile() {
-            const user = auth.currentUser;
-            if (!user) return null;
-            const profileRef = doc(db, 'profiles', user.uid);
-            const profileSnap = await getDoc(profileRef);
-            if (!profileSnap.exists()) return null;
-            const profile = profileSnap.data();
-
-            if (profile.status !== 'ACTIVE') return { profile, pending: true };
-            captureLegacyBackup();
-
-            const isAdmin = ['ADMIN', 'SUPER_ADMIN'].includes(profile.role);
-            const branchRequest = isAdmin
-                ? getDocs(collection(db, 'branches')).then(snapshot =>
-                    snapshot.docs.map(branch => ({ id: branch.id, ...branch.data() })))
-                : profile.branchId
-                    ? getDoc(doc(db, 'branches', profile.branchId)).then(branch =>
-                        branch.exists() ? [{ id: branch.id, ...branch.data() }] : [])
-                    : Promise.reject(new Error('Your account has no assigned branch.'));
-            const entryConstraints = isAdmin
-                ? []
-                : [
-                    where('branchId', '==', profile.branchId),
-                    ...(profile.role === 'CASHIER' ? [where('createdBy', '==', user.uid)] : [])
-                ];
-            const auditConstraints = isAdmin
-                ? []
-                : [
-                    where('branchId', '==', profile.branchId),
-                    ...(profile.role === 'CASHIER' ? [where('actorId', '==', user.uid)] : [])
-                ];
-            const entryQuery = collectionName => entryConstraints.length
-                ? query(collection(db, collectionName), ...entryConstraints)
-                : collection(db, collectionName);
-            const auditQuery = auditConstraints.length
-                ? query(collection(db, 'auditLogs'), ...auditConstraints)
-                : collection(db, 'auditLogs');
-            const [branches, inwardSnap, outwardSnap, auditSnap] = await Promise.all([
-                branchRequest,
-                getDocs(entryQuery('inwardEntries')),
-                getDocs(entryQuery('outwardEntries')),
-                getDocs(auditQuery)
-            ]);
-
-            appState.users = [{
-                id: user.uid,
-                name: profile.fullName,
-                username: profile.username,
-                role: profile.role,
-                branchId: profile.branchId,
-                status: profile.status,
-                lang: profile.lang || 'ta',
-                limits: profile.limits || { maxSingleRM: 500, dailyMaxRM: 1500, editWindowHours: 24 }
-            }];
-            appState.currentUserId = user.uid;
-            appState.adminBranchFilter = 'ALL';
-            appState.branches = branches;
-            appState.inwardEntries = inwardSnap.docs.map(d => {
-                const data = d.data();
-                return { id: d.id, ...data, createdAtMs: data.createdAt?.toMillis?.() || 0 };
-            });
-            appState.outwardEntries = outwardSnap.docs.map(d => {
-                const data = d.data();
-                return { id: d.id, ...data, createdAtMs: data.createdAt?.toMillis?.() || 0 };
-            });
-            appState.auditLogs = auditSnap.docs.map(d => ({ id: d.id, ...d.data() }));
-            appState.lang = profile.lang || 'ta';
-            saveState();
-            applyTranslations();
-            enterApp();
-            return { profile, pending: false };
-        }
-        window.firebaseReloadCloudProfile = loadCloudProfile;
+        const loadCloudProfile = window.renderReloadCloudProfile;
 
         window.addEventListener('DOMContentLoaded', () => {
             const loginForm = document.getElementById('login-form');
@@ -226,23 +169,16 @@
                     if (identifier.includes('@')) {
                         await signInWithEmailAndPassword(auth, identifier, password);
                     } else {
-                        if (!appCheckSiteKey) {
-                            throw new Error('Mobile sign-in requires App Check configuration.');
-                        }
-                        const result = await signInWithMobile({
+                        const result = await renderApi('/api/auth/mobile-signin', {
+                            method: 'POST',
+                            body: {
                             mobile: normalizeMobile(identifier),
                             password
+                            }
                         });
-                        await signInWithCustomToken(auth, result.data.customToken);
+                        await signInWithCustomToken(auth, result.customToken);
                     }
-                    let bootstrapResult = null;
-                    if (appCheckSiteKey) {
-                        try {
-                            bootstrapResult = await window.firebaseBootstrapSuperAdmin();
-                        } catch (error) {
-                            if (error.code !== 'functions/not-found') throw error;
-                        }
-                    }
+                    const bootstrapResult = await window.renderBootstrapSuperAdmin();
                     if (bootstrapResult?.verificationRequired) {
                         await sendEmailVerification(auth.currentUser);
                         await signOut(auth);
@@ -262,11 +198,11 @@
                     }
                 } catch (error) {
                     banner.textContent = error.code === 'auth/invalid-credential'
-                        || error.code === 'functions/unauthenticated'
+                        || error.status === 401
                         ? 'Invalid email/mobile or password.'
-                        : error.code === 'functions/failed-precondition'
+                        : error.status === 412
                             ? error.message
-                        : 'Login failed. Please try again.';
+                            : error.message || 'Login failed. Please try again.';
                     banner.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
                 }
             });
@@ -288,34 +224,49 @@
                     return;
                 }
                 try {
+                    profileSignupInProgress = true;
                     const credential = await createUserWithEmailAndPassword(auth, email, password);
-                    await setDoc(doc(db, 'profiles', credential.user.uid), {
-                        email,
-                        username,
-                        fullName: name,
-                        mobile,
-                        role: 'CASHIER',
-                        branchId: null,
-                        status: 'PENDING',
-                        lang: appState.lang || 'ta',
-                        limits: { maxSingleRM: 500, dailyMaxRM: 1500, editWindowHours: 24 },
-                        createdAt: serverTimestamp()
+                    await renderApi('/api/profiles', {
+                        method: 'POST',
+                        body: {
+                            email,
+                            username,
+                            fullName: name,
+                            mobile,
+                            lang: appState.lang || 'ta'
+                        }
                     });
                     await signOut(auth);
+                    profileSignupInProgress = false;
                     signupForm.reset();
                     fb.textContent = 'Account submitted for Admin approval (PENDING).';
                     fb.className = 'rounded-xl p-3 text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300';
                 } catch (error) {
+                    if (auth.currentUser) await signOut(auth);
+                    profileSignupInProgress = false;
                     fb.textContent = error.code === 'auth/email-already-in-use'
                         ? 'This email is already registered.'
-                        : 'Sign-up failed. Please try again.';
+                        : error.message || 'Sign-up failed. Please try again.';
                     fb.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
                 }
             });
 
             onAuthStateChanged(auth, async (user) => {
-                if (user) {
-                    await loadCloudProfile();
+                if (!user) window.cloudAppActive = false;
+                if (user && !profileSignupInProgress) {
+                    try {
+                        const loaded = await loadCloudProfile();
+                        if (loaded?.pending) await signOut(auth);
+                    } catch (error) {
+                        console.error('Could not load the Render account:', error);
+                        const banner = document.getElementById('login-status-banner');
+                        if (banner) {
+                            banner.classList.remove('hidden');
+                            banner.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
+                            banner.textContent = error.message || 'Could not load your account.';
+                        }
+                        if ([401, 404].includes(error.status)) await signOut(auth);
+                    }
                 }
             });
         });
@@ -571,7 +522,7 @@
                         <input type="tel" id="reg-mobile" inputmode="tel" placeholder="+60123456789" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                             <label class="block text-[11px] font-bold text-gray-700 mb-1">Email</label>
                             <input type="email" id="reg-email" placeholder="name@example.com" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
@@ -579,10 +530,6 @@
                         <div>
                             <label class="block text-[11px] font-bold text-gray-700 mb-1">Password</label>
                             <input type="password" id="reg-password" minlength="6" placeholder="Minimum 6 characters" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-bold focus:outline-none focus:border-burgundy">
-                        </div>
-                        <div>
-                            <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_branch">கிளை (Branch)</label>
-                            <select id="reg-branch" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-xs sm:text-sm font-bold bg-white focus:outline-none focus:border-burgundy"></select>
                         </div>
                     </div>
 
@@ -939,7 +886,7 @@
 
                     <div class="bg-blue-50 rounded-2xl p-4 border border-blue-200 space-y-2">
                         <h3 class="text-sm font-extrabold text-blue-900">Preserve and import local inventory</h3>
-                        <p class="text-xs text-blue-800">Imports this device's saved branches and inventory records once. A local backup is retained. Legacy accounts and PINs are not imported; create staff accounts through Randers Authentication.</p>
+                        <p class="text-xs text-blue-800">Imports this device's saved branches and inventory records once. A local backup is retained. Legacy accounts and PINs are not imported; staff register with Firebase Authentication and Admins assign roles and branches.</p>
                         <button id="legacy-migration-button" type="button" onclick="migrateLegacyInventory()" class="bg-blue-800 hover:bg-blue-900 text-white font-bold px-4 py-2.5 rounded-xl text-xs">
                             Import saved local inventory
                         </button>
@@ -1016,10 +963,7 @@
                                     <span data-i18n="pending_approvals_title">புதிய பதிவு ஒப்புதல் (Pending Approvals)</span>
                                 </h3>
                             </div>
-                            <label class="flex items-center gap-1.5 bg-black/20 px-2.5 py-1.5 rounded-xl cursor-pointer text-[10px] font-extrabold">
-                                <input type="checkbox" id="toggle-auto-approve" onchange="toggleAutoApproveSetting(this.checked)" class="accent-gold w-3.5 h-3.5">
-                                <span data-i18n="auto_approve_lbl">உடனடி அனுமதி</span>
-                            </label>
+                            <span class="bg-black/20 px-2.5 py-1.5 rounded-xl text-[10px] font-extrabold">Admin approval required</span>
                         </div>
                         <div id="pending-users-list" class="divide-y divide-gray-100"></div>
                     </div>
@@ -1032,41 +976,9 @@
                                 <span data-i18n="direct_user_create_title">அட்மின் நேரடி பயனர் உருவாக்கம்</span>
                             </h3>
                         </div>
-                        <form id="form-add-user" class="p-4 space-y-3">
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_fullname">பயனர் பெயர்</label>
-                                    <input type="text" id="new-user-name" placeholder="Arif - Cashier" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-xs sm:text-sm font-bold focus:outline-none focus:border-burgundy">
-                                </div>
-                                <div>
-                                    <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_desired_id">பயனர் ஐடி</label>
-                                    <input type="text" id="new-user-username" placeholder="cash02" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-xs sm:text-sm font-bold lowercase focus:outline-none focus:border-burgundy">
-                                </div>
-                            </div>
-                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                <div>
-                                    <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_role">பதவி</label>
-                                    <select id="new-user-role" class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-xs sm:text-sm font-bold bg-white focus:outline-none focus:border-burgundy">
-                                        <option value="CASHIER">CASHIER</option>
-                                        <option value="SUPERVISOR">SUPERVISOR</option>
-                                        <option value="ADMIN">ADMIN</option>
-                                        <option value="SUPER_ADMIN">SUPER_ADMIN</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_branch">கிளை</label>
-                                    <select id="new-user-branch" class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-xs sm:text-sm font-bold bg-white focus:outline-none focus:border-burgundy"></select>
-                                </div>
-                                <div>
-                                    <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_pin">4-இலக்க PIN</label>
-                                    <input type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="new-user-pin" placeholder="4455" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-xs sm:text-sm font-bold tracking-widest focus:outline-none focus:border-burgundy">
-                                </div>
-                            </div>
-                            <button type="submit" class="w-full bg-burgundy hover:bg-burgundy-dark text-white font-extrabold py-3 rounded-xl text-xs sm:text-sm flex items-center justify-center gap-2 tap-press">
-                                <i class="fa-solid fa-user-check text-gold-light"></i>
-                                <span data-i18n="btn_create_user">பயனர் கணக்கை உருவாக்கு</span>
-                            </button>
-                        </form>
+                        <div id="form-add-user" class="p-4 text-xs sm:text-sm text-gray-700">
+                            Staff members must register with their own email and password using Sign Up. Their pending account will appear here for approval; PIN-based accounts are not stored in the cloud.
+                        </div>
                     </div>
 
                     <!-- 5. All Users Directory -->
@@ -1093,7 +1005,7 @@
                     </div>
 
                     <!-- 7. Reset Demo Data -->
-                    <div class="bg-white rounded-2xl p-4 shadow-xs border border-red-100 flex items-center justify-between gap-3">
+                    <div id="reset-demo-card" class="bg-white rounded-2xl p-4 shadow-xs border border-red-100 flex items-center justify-between gap-3">
                         <div>
                             <h4 class="text-xs sm:text-sm font-extrabold text-red-700" data-i18n="reset_title">ஆரம்ப பில் INV-2153 நிலைக்கு மீட்டமை</h4>
                             <p class="text-[11px] text-gray-500" data-i18n="reset_desc">அனைத்து மாற்றங்களையும் நீக்கி ஆரம்ப டேட்டாவை ஏற்றும்</p>
@@ -1243,10 +1155,7 @@
                             <option value="SUPER_ADMIN">SUPER_ADMIN</option>
                         </select>
                     </div>
-                    <div>
-                        <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_pin">4-இலக்க PIN</label>
-                        <input type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" id="edit-user-pin" required class="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm font-black tracking-widest focus:outline-none focus:border-burgundy">
-                    </div>
+                    <p class="col-span-2 text-[11px] text-gray-500">Passwords are managed securely by Firebase Authentication and cannot be viewed or changed here.</p>
                 </div>
                 <div>
                     <label class="block text-[11px] font-bold text-gray-700 mb-1" data-i18n="lbl_branch">கிளை</label>
@@ -1848,7 +1757,7 @@
             return str;
         }
 
-        function setLanguage(langCode) {
+        async function setLanguage(langCode) {
             if (!['ta', 'en', 'bm'].includes(langCode)) return;
             appState.lang = langCode;
             document.documentElement.lang = langCode === 'ta' ? 'ta' : (langCode === 'bm' ? 'ms' : 'en');
@@ -1856,6 +1765,16 @@
             const user = getCurrentUser();
             if (user) {
                 user.lang = langCode;
+                if (window.cloudAppActive) {
+                    try {
+                        await renderApi('/api/profile', {
+                            method: 'PATCH',
+                            body: { lang: langCode }
+                        });
+                    } catch (error) {
+                        showToast(error.message || 'Could not save language preference.', 'error');
+                    }
+                }
             }
 
             saveState();
@@ -1919,7 +1838,10 @@
 
         function saveState() {
             try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+                const stateToSave = window.cloudAppActive
+                    ? { lang: appState.lang, adminBranchFilter: appState.adminBranchFilter }
+                    : appState;
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
             } catch (e) {
                 console.error('Storage save error:', e);
             }
@@ -2534,7 +2456,6 @@
         }
 
         function renderAdminPanel() {
-            document.getElementById('toggle-auto-approve').checked = !!appState.autoApproveRegistrations;
             document.getElementById('admin-branches-count-pill').textContent = `${appState.branches.length}`;
 
             // Branches
@@ -2592,10 +2513,10 @@
                     <div class="p-3.5 bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div>
                             <p class="text-xs sm:text-sm font-extrabold text-gray-900">${u.name} (${u.username}) • ${u.role}</p>
-                            <p class="text-[11px] text-gray-600">${getBranchName(u.branchId)} • PIN: <strong>${u.pin}</strong></p>
+                            <p class="text-[11px] text-gray-600">${getBranchName(u.branchId)} • ${u.email}</p>
                         </div>
                         <div class="flex items-center gap-2 shrink-0">
-                            <button onclick="approvePendingUser('${u.id}')" class="bg-emerald-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl tap-press"><i class="fa-solid fa-check"></i></button>
+                            <button onclick="reviewPendingUser('${u.id}')" class="bg-emerald-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl tap-press"><i class="fa-solid fa-check"></i></button>
                             <button onclick="rejectPendingUser('${u.id}')" class="bg-red-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl tap-press"><i class="fa-solid fa-xmark"></i></button>
                         </div>
                     </div>
@@ -2611,7 +2532,7 @@
                             <span class="text-[9px] font-black px-2 py-0.5 rounded-full bg-burgundy text-gold-light">${u.role}</span>
                             <span class="text-[9px] font-black px-2 py-0.5 rounded-full ${u.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${u.status}</span>
                         </div>
-                        <p class="text-[11px] text-gray-600 mt-1">ID: <strong>${u.username}</strong> • PIN: <strong>${u.pin}</strong> • ${getBranchName(u.branchId)} • Lang: <strong>${(u.lang || 'ta').toUpperCase()}</strong></p>
+                        <p class="text-[11px] text-gray-600 mt-1">${u.email} • ${getBranchName(u.branchId)} • Lang: <strong>${(u.lang || 'ta').toUpperCase()}</strong></p>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
                         <button onclick="openEditUserModal('${u.id}')" class="w-8 h-8 rounded-xl bg-gold-50 text-burgundy border border-gold/40 flex items-center justify-center tap-press"><i class="fa-solid fa-user-pen text-xs"></i></button>
@@ -2684,8 +2605,8 @@
             };
 
             try {
-                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
-                const result = await window.firebaseMutateInventory({
+                if (!window.renderMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                const result = await window.renderMutateInventory({
                     operation: 'create',
                     type: 'INWARD',
                     ...entry
@@ -2700,7 +2621,7 @@
                 updateInPreview();
                 showToast(`${product} (+${qty})`);
             } catch (error) {
-                console.error('Could not save inward entry to Firestore:', error);
+                console.error('Could not save inward entry to the Render API:', error);
                 showToast(error.message || 'Could not save inward entry.', 'error');
             }
         });
@@ -2771,8 +2692,8 @@
             };
 
             try {
-                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
-                const result = await window.firebaseMutateInventory({
+                if (!window.renderMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                const result = await window.renderMutateInventory({
                     operation: 'create',
                     type: 'OUTWARD',
                     ...entry
@@ -2785,7 +2706,7 @@
                 updateOutwardStockHints();
                 showToast(`${product} (-${qty})`);
             } catch (error) {
-                console.error('Could not save outward entry to Firestore:', error);
+                console.error('Could not save outward entry to the Render API:', error);
                 showToast(error.message || 'Could not save outward entry.', 'error');
             }
         });
@@ -2824,8 +2745,8 @@
 
             const oldItem = { ...list[idx] };
             try {
-                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
-                const result = await window.firebaseMutateInventory({
+                if (!window.renderMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                const result = await window.renderMutateInventory({
                     operation: 'update',
                     type,
                     id,
@@ -2841,7 +2762,7 @@
                 closeModal('edit-entry-modal');
                 showToast('Updated');
             } catch (error) {
-                console.error(`Could not update ${type.toLowerCase()} entry in Firestore:`, error);
+                console.error(`Could not update ${type.toLowerCase()} entry in the Render API:`, error);
                 showToast(error.message || 'Could not update entry.', 'error');
             }
         });
@@ -2856,8 +2777,8 @@
                 return;
             }
             try {
-                if (!window.firebaseMutateInventory) throw new Error('Cloud inventory service is unavailable.');
-                await window.firebaseMutateInventory({ operation: 'delete', type, id });
+                if (!window.renderMutateInventory) throw new Error('Cloud inventory service is unavailable.');
+                await window.renderMutateInventory({ operation: 'delete', type, id });
                 if (type === 'INWARD') {
                     appState.inwardEntries = appState.inwardEntries.filter(e => e.id !== id);
                 } else {
@@ -2868,7 +2789,7 @@
                 renderAll();
                 showToast('Deleted');
             } catch (error) {
-                console.error(`Could not delete ${type.toLowerCase()} entry from Firestore:`, error);
+                console.error(`Could not delete ${type.toLowerCase()} entry from the Render API:`, error);
                 showToast(error.message || 'Could not delete entry.', 'error');
             }
         }
@@ -2886,7 +2807,7 @@
             openModal('edit-limits-modal');
         }
 
-        document.getElementById('form-edit-limits').addEventListener('submit', function (e) {
+        document.getElementById('form-edit-limits').addEventListener('submit', async function (e) {
             e.preventDefault();
             const id = document.getElementById('limit-target-user-id').value;
             const target = appState.users.find(u => u.id === id);
@@ -2895,31 +2816,45 @@
             const dailyMaxRM = parseFloat(document.getElementById('limit-daily-max-rm').value) || DEFAULT_LIMITS.dailyMaxRM;
             const editWindowHours = parseInt(document.getElementById('limit-edit-window-hrs').value, 10);
 
-            target.limits = { maxSingleRM, dailyMaxRM, editWindowHours: isNaN(editWindowHours) ? 24 : editWindowHours };
-            addAuditLog('LIMITS UPDATED', `${target.name}: Single=${formatRM(maxSingleRM)}, Daily=${formatRM(dailyMaxRM)}, Window=${target.limits.editWindowHours}h`, target.branchId);
-            saveState();
-            renderAll();
-            closeModal('edit-limits-modal');
-            showToast('Limits saved');
+            try {
+                await renderApi(`/api/admin/profiles/${encodeURIComponent(id)}`, {
+                    method: 'PATCH',
+                    body: {
+                        fullName: target.name,
+                        role: target.role,
+                        branchId: isAdminRole(target.role) ? null : target.branchId,
+                        status: target.status,
+                        limits: { maxSingleRM, dailyMaxRM, editWindowHours: isNaN(editWindowHours) ? 24 : editWindowHours }
+                    }
+                });
+                await renderReloadCloudProfile();
+                closeModal('edit-limits-modal');
+                showToast('Limits saved');
+            } catch (error) {
+                showToast(error.message || 'Could not save limits.', 'error');
+            }
         });
 
         // Branches & Users Admin Handlers
-        document.getElementById('form-add-branch').addEventListener('submit', function (e) {
+        document.getElementById('form-add-branch').addEventListener('submit', async function (e) {
             e.preventDefault();
             if (!isAdminRole(getCurrentUser()?.role)) return;
             const name = document.getElementById('new-branch-name').value.trim();
             const code = document.getElementById('new-branch-code').value.trim().toUpperCase();
             const address = document.getElementById('new-branch-address').value.trim();
             const phone = document.getElementById('new-branch-phone').value.trim();
-            if (!name || !code || appState.branches.some(b => b.code.toUpperCase() === code)) return;
-
-            const newId = 'br-' + Date.now();
-            appState.branches.push({ id: newId, code, name, address, phone, status: 'ACTIVE' });
-            addAuditLog('BRANCH CREATED', `${code} - ${name}`, newId);
-            saveState();
-            renderAll();
-            document.getElementById('form-add-branch').reset();
-            showToast(`${name} added`);
+            if (!name || !code) return;
+            try {
+                await renderApi('/api/admin/branches', {
+                    method: 'POST',
+                    body: { code, name, address, phone }
+                });
+                await renderReloadCloudProfile();
+                document.getElementById('form-add-branch').reset();
+                showToast(`${name} added`);
+            } catch (error) {
+                showToast(error.message || 'Could not add branch.', 'error');
+            }
         });
 
         function openEditBranchModal(branchId) {
@@ -2934,43 +2869,58 @@
             openModal('edit-branch-modal');
         }
 
-        document.getElementById('form-edit-branch').addEventListener('submit', function (e) {
+        document.getElementById('form-edit-branch').addEventListener('submit', async function (e) {
             e.preventDefault();
-            const br = appState.branches.find(b => b.id === document.getElementById('edit-branch-id').value);
+            const branchId = document.getElementById('edit-branch-id').value;
+            const br = appState.branches.find(b => b.id === branchId);
             if (!br) return;
-            br.name = document.getElementById('edit-branch-name').value.trim();
-            br.code = document.getElementById('edit-branch-code').value.trim().toUpperCase();
-            br.address = document.getElementById('edit-branch-address').value.trim();
-            br.phone = document.getElementById('edit-branch-phone').value.trim();
-            br.status = document.getElementById('edit-branch-status').value;
-            addAuditLog('BRANCH UPDATED', `${br.code} - ${br.name} (${br.status})`, br.id);
-            saveState();
-            renderAll();
-            closeModal('edit-branch-modal');
-            showToast('Branch updated');
+            try {
+                await renderApi(`/api/admin/branches/${encodeURIComponent(branchId)}`, {
+                    method: 'PATCH',
+                    body: {
+                        name: document.getElementById('edit-branch-name').value.trim(),
+                        code: document.getElementById('edit-branch-code').value.trim().toUpperCase(),
+                        address: document.getElementById('edit-branch-address').value.trim(),
+                        phone: document.getElementById('edit-branch-phone').value.trim(),
+                        status: document.getElementById('edit-branch-status').value
+                    }
+                });
+                await renderReloadCloudProfile();
+                closeModal('edit-branch-modal');
+                showToast('Branch updated');
+            } catch (error) {
+                showToast(error.message || 'Could not update branch.', 'error');
+            }
         });
 
-        function toggleBranchStatus(branchId) {
+        async function toggleBranchStatus(branchId) {
             const br = appState.branches.find(b => b.id === branchId);
-            if (!br || branchId === 'br-s44') return;
-            br.status = (br.status || 'ACTIVE') === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
-            addAuditLog('BRANCH STATUS', `${br.code} -> ${br.status}`, br.id);
-            saveState();
-            renderAll();
+            if (!br) return;
+            try {
+                await renderApi(`/api/admin/branches/${encodeURIComponent(branchId)}`, {
+                    method: 'PATCH',
+                    body: {
+                        name: br.name,
+                        code: br.code,
+                        address: br.address || '',
+                        phone: br.phone || '',
+                        status: (br.status || 'ACTIVE') === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
+                    }
+                });
+                await renderReloadCloudProfile();
+            } catch (error) {
+                showToast(error.message || 'Could not update branch status.', 'error');
+            }
         }
 
-        function deleteBranch(branchId) {
-            if (branchId === 'br-s44') return;
-            const hasRecords = appState.inwardEntries.some(e => e.branchId === branchId) || appState.outwardEntries.some(o => o.branchId === branchId);
-            if (hasRecords) {
-                showToast('Branch has records. Set to INACTIVE instead.', 'error');
-                return;
+        async function deleteBranch(branchId) {
+            try {
+                await renderApi(`/api/admin/branches/${encodeURIComponent(branchId)}`, { method: 'DELETE' });
+                if (appState.adminBranchFilter === branchId) appState.adminBranchFilter = 'ALL';
+                await renderReloadCloudProfile();
+            } catch (error) {
+                showToast(error.message || 'Could not delete branch.', 'error');
             }
-            appState.branches = appState.branches.filter(b => b.id !== branchId);
-            if (appState.adminBranchFilter === branchId) appState.adminBranchFilter = 'ALL';
-            addAuditLog('BRANCH DELETED', `Branch ${branchId} removed`, 'br-s44');
-            saveState();
-            renderAll();
         }
 
         function goToAdminBranchForm() {
@@ -2984,59 +2934,72 @@
             saveState();
         }
 
-        function approvePendingUser(userId) {
+        function reviewPendingUser(userId) {
             const u = appState.users.find(x => x.id === userId);
             if (!u) return;
-            u.status = 'ACTIVE';
-            addAuditLog('USER APPROVED', `${u.name} (${u.username})`, u.branchId);
-            saveState();
-            renderAll();
+            openEditUserModal(userId);
+            document.getElementById('edit-user-status').value = 'ACTIVE';
         }
 
-        function rejectPendingUser(userId) {
+        async function rejectPendingUser(userId) {
             const u = appState.users.find(x => x.id === userId);
             if (!u) return;
-            appState.users = appState.users.filter(x => x.id !== userId);
-            addAuditLog('USER REJECTED', `${u.name} (${u.username})`, u.branchId);
-            saveState();
-            renderAll();
+            try {
+                await renderApi(`/api/admin/profiles/${encodeURIComponent(userId)}`, {
+                    method: 'PATCH',
+                    body: {
+                        fullName: u.name,
+                        role: u.role,
+                        branchId: isAdminRole(u.role) ? null : u.branchId,
+                        status: 'DISABLED',
+                        limits: u.limits || DEFAULT_LIMITS
+                    }
+                });
+                await renderReloadCloudProfile();
+            } catch (error) {
+                showToast(error.message || 'Could not reject account.', 'error');
+            }
         }
 
-        function toggleUserActiveStatus(userId) {
+        async function toggleUserActiveStatus(userId) {
             const u = appState.users.find(x => x.id === userId);
-            if (!u || u.id === 'u-admin') return;
-            u.status = u.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE';
-            addAuditLog('USER STATUS', `${u.username} -> ${u.status}`, u.branchId);
-            saveState();
-            renderAll();
+            if (!u) return;
+            try {
+                await renderApi(`/api/admin/profiles/${encodeURIComponent(userId)}`, {
+                    method: 'PATCH',
+                    body: {
+                        fullName: u.name,
+                        role: u.role,
+                        branchId: isAdminRole(u.role) ? null : u.branchId,
+                        status: u.status === 'ACTIVE' ? 'DISABLED' : 'ACTIVE',
+                        limits: u.limits || DEFAULT_LIMITS
+                    }
+                });
+                await renderReloadCloudProfile();
+            } catch (error) {
+                showToast(error.message || 'Could not update account status.', 'error');
+            }
         }
 
-        function deleteUserAccount(userId) {
+        async function deleteUserAccount(userId) {
             const u = appState.users.find(x => x.id === userId);
-            if (!u || u.id === 'u-admin') return;
-            appState.users = appState.users.filter(x => x.id !== userId);
-            addAuditLog('USER DELETED', `${u.username}`, u.branchId);
-            saveState();
-            renderAll();
+            if (!u) return;
+            try {
+                await renderApi(`/api/admin/profiles/${encodeURIComponent(userId)}`, {
+                    method: 'PATCH',
+                    body: {
+                        fullName: u.name,
+                        role: u.role,
+                        branchId: isAdminRole(u.role) ? null : u.branchId,
+                        status: 'DISABLED',
+                        limits: u.limits || DEFAULT_LIMITS
+                    }
+                });
+                await renderReloadCloudProfile();
+            } catch (error) {
+                showToast(error.message || 'Could not disable account.', 'error');
+            }
         }
-
-        document.getElementById('form-add-user').addEventListener('submit', function (e) {
-            e.preventDefault();
-            if (!isAdminRole(getCurrentUser()?.role)) return;
-            const name = document.getElementById('new-user-name').value.trim();
-            const username = document.getElementById('new-user-username').value.trim().toLowerCase().replace(/\s+/g, '');
-            const role = document.getElementById('new-user-role').value;
-            const branchId = isAdminRole(role) ? 'ALL' : document.getElementById('new-user-branch').value;
-            const pin = document.getElementById('new-user-pin').value.trim();
-
-            if (!name || !username || !/^\d{4}$/.test(pin) || appState.users.some(u => u.username.toLowerCase() === username)) return;
-            appState.users.push({ id: 'u-' + Date.now(), name, username, pin, role, branchId, status: 'ACTIVE', lang: appState.lang, limits: { ...DEFAULT_LIMITS } });
-            addAuditLog('USER CREATED', `${name} (${username}, ${role})`, branchId === 'ALL' ? appState.branches[0].id : branchId);
-            saveState();
-            renderAll();
-            document.getElementById('form-add-user').reset();
-            showToast(`${name} created`);
-        });
 
         function openEditUserModal(userId) {
             const u = appState.users.find(x => x.id === userId);
@@ -3044,29 +3007,40 @@
             document.getElementById('edit-user-id').value = u.id;
             document.getElementById('edit-user-name').value = u.name;
             document.getElementById('edit-user-role').value = u.role;
-            document.getElementById('edit-user-pin').value = u.pin;
             document.getElementById('edit-user-status').value = u.status;
             const brSel = document.getElementById('edit-user-branch');
-            brSel.innerHTML = [`<option value="ALL">${t('all_branches_label')}</option>`, ...appState.branches.map(b => `<option value="${b.id}">${b.name}</option>`)].join('');
-            brSel.value = u.branchId;
+            brSel.innerHTML = [
+                `<option value="">${t('lbl_branch')}</option>`,
+                `<option value="ALL">${t('all_branches_label')}</option>`,
+                ...appState.branches.map(b => `<option value="${b.id}">${b.name}</option>`)
+            ].join('');
+            brSel.value = u.branchId || '';
             openModal('edit-user-modal');
         }
 
-        document.getElementById('form-edit-user').addEventListener('submit', function (e) {
+        document.getElementById('form-edit-user').addEventListener('submit', async function (e) {
             e.preventDefault();
             const u = appState.users.find(x => x.id === document.getElementById('edit-user-id').value);
             if (!u) return;
-            const pin = document.getElementById('edit-user-pin').value.trim();
-            if (!/^\d{4}$/.test(pin)) return;
-            u.name = document.getElementById('edit-user-name').value.trim();
-            u.role = document.getElementById('edit-user-role').value;
-            u.pin = pin;
-            u.branchId = isAdminRole(u.role) ? 'ALL' : document.getElementById('edit-user-branch').value;
-            u.status = document.getElementById('edit-user-status').value;
-            addAuditLog('USER UPDATED', `${u.username} (${u.role}, ${u.status})`, u.branchId === 'ALL' ? appState.branches[0].id : u.branchId);
-            saveState();
-            renderAll();
-            closeModal('edit-user-modal');
+            const role = document.getElementById('edit-user-role').value;
+            const branchSelection = document.getElementById('edit-user-branch').value;
+            try {
+                await renderApi(`/api/admin/profiles/${encodeURIComponent(u.id)}`, {
+                    method: 'PATCH',
+                    body: {
+                        fullName: document.getElementById('edit-user-name').value.trim(),
+                        role,
+                        branchId: isAdminRole(role) ? null : branchSelection || null,
+                        status: document.getElementById('edit-user-status').value,
+                        limits: u.limits || DEFAULT_LIMITS
+                    }
+                });
+                await renderReloadCloudProfile();
+                closeModal('edit-user-modal');
+                showToast('Account updated');
+            } catch (error) {
+                showToast(error.message || 'Could not update account.', 'error');
+            }
         });
 
         // Navigation, Filters, WhatsApp, CSV & Reset
@@ -3185,11 +3159,11 @@
                 const backup = JSON.parse(rawBackup);
                 button.disabled = true;
                 status.textContent = 'Importing legacy records securely...';
-                const result = await window.firebaseMigrateLegacyInventory(backup);
+                const result = await window.renderMigrateLegacyInventory(backup);
                 status.textContent = result.alreadyImported
                     ? 'This device backup was already imported. Your local backup is still preserved.'
                     : `Imported ${result.branchesImported} branches and ${result.entriesImported} inventory entries. Legacy accounts and PINs were not imported.`;
-                if (!result.alreadyImported) await window.firebaseReloadCloudProfile();
+                if (!result.alreadyImported) await window.renderReloadCloudProfile();
                 showToast(result.alreadyImported ? 'Legacy backup already imported' : 'Legacy inventory imported');
             } catch (error) {
                 status.textContent = error.message || 'Import failed. The local backup has been preserved.';
