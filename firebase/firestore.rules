@@ -20,7 +20,7 @@ service cloud.firestore {
     }
 
     function activeAdmin() {
-      return activeUser() && profile().role == 'ADMIN';
+      return activeUser() && profile().role in ['ADMIN', 'SUPER_ADMIN'];
     }
 
     function activeBranch(branchId) {
