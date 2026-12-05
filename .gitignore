@@ -11,3 +11,5 @@ ios/DerivedData/
 .DS_Store
 *.jks
 *.keystore
+api/.env
+api/.env.*
