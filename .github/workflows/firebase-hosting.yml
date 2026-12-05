@@ -21,6 +21,12 @@ jobs:
           node-version: 22
       - name: Copy web files
         run: node scripts/copy-web.mjs
+      - name: Check secret
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          echo "secret length: ${#SA}"
+          echo "starts with brace: $([[ "$SA" == \{* ]] && echo yes || echo no)"
       - name: Deploy
         uses: FirebaseExtended/action-hosting-deploy@v0
         with:
