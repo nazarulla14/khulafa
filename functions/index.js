@@ -10,11 +10,13 @@ const {
   normalizeInventoryMutation
 } = require('./inventory-core');
 const { normalizeLegacySnapshot } = require('./legacy-migration-core');
+const { isAdminRole } = require('./roles');
 
 initializeApp();
 
 const db = getFirestore();
 const webApiKey = defineString('FIREBASE_WEB_API_KEY');
+const initialSuperAdminEmail = defineString('INITIAL_SUPER_ADMIN_EMAIL');
 const windowMs = 15 * 60 * 1000;
 
 function phoneCandidates(value) {
@@ -107,6 +109,45 @@ exports.signInWithMobile = onCall(
   }
 );
 
+exports.bootstrapSuperAdmin = onCall(
+  { region: 'asia-southeast1', enforceAppCheck: true, maxInstances: 2 },
+  async request => {
+    if (!request.auth) {
+      throw new HttpsError('unauthenticated', 'Sign in before activating Super Admin access.');
+    }
+
+    const configuredEmail = initialSuperAdminEmail.value().trim().toLowerCase();
+    const authEmail = request.auth.token.email;
+    if (typeof authEmail !== 'string' || authEmail.trim().toLowerCase() !== configuredEmail) {
+      return { promoted: false };
+    }
+    if (request.auth.token.email_verified !== true) {
+      return { promoted: false, verificationRequired: true };
+    }
+
+    const profileRef = db.collection('profiles').doc(request.auth.uid);
+    return db.runTransaction(async transaction => {
+      const profileSnapshot = await transaction.get(profileRef);
+      if (!profileSnapshot.exists) {
+        throw new HttpsError('failed-precondition', 'Create your account before activating Super Admin access.');
+      }
+
+      const profileEmail = profileSnapshot.get('email');
+      if (typeof profileEmail !== 'string' || profileEmail.trim().toLowerCase() !== configuredEmail) {
+        throw new HttpsError('permission-denied', 'The account profile does not match the verified email.');
+      }
+
+      transaction.update(profileRef, {
+        role: 'SUPER_ADMIN',
+        branchId: 'ALL',
+        status: 'ACTIVE',
+        updatedAt: FieldValue.serverTimestamp()
+      });
+      return { promoted: true };
+    });
+  }
+);
+
 exports.mutateInventory = onCall(
   { region: 'asia-southeast1', enforceAppCheck: true, maxInstances: 10 },
   async request => {
@@ -141,7 +182,7 @@ exports.mutateInventory = onCall(
       }
 
       const profile = profileSnapshot.data();
-      if (profile.status !== 'ACTIVE' || !['ADMIN', 'SUPERVISOR', 'CASHIER'].includes(profile.role)) {
+      if (profile.status !== 'ACTIVE' || !['ADMIN', 'SUPER_ADMIN', 'SUPERVISOR', 'CASHIER'].includes(profile.role)) {
         throw new HttpsError('permission-denied', 'Your account cannot change inventory.');
       }
       if (entrySnapshot && !entrySnapshot.exists) {
@@ -153,7 +194,7 @@ exports.mutateInventory = onCall(
       if (typeof branchId !== 'string' || !branchId || branchId.includes('/')) {
         throw new HttpsError('failed-precondition', 'The entry has an invalid branch.');
       }
-      if (profile.role !== 'ADMIN' && profile.branchId !== branchId) {
+      if (!isAdminRole(profile.role) && profile.branchId !== branchId) {
         throw new HttpsError('permission-denied', 'You cannot change inventory for this branch.');
       }
       if (mutation.operation !== 'create') {
@@ -163,7 +204,7 @@ exports.mutateInventory = onCall(
         const createdAtMs = existing.createdAt instanceof Timestamp
           ? existing.createdAt.toMillis()
           : null;
-        if (profile.role !== 'ADMIN') {
+        if (!isAdminRole(profile.role)) {
           const editWindowHours = Number(profile.limits?.editWindowHours ?? 24);
           if (!Number.isFinite(editWindowHours) || editWindowHours <= 0 || editWindowHours > 8760) {
             throw new HttpsError('failed-precondition', 'The account has an invalid edit-window setting.');
@@ -272,7 +313,7 @@ exports.mutateInventory = onCall(
           dailyDate,
           mutation.operation === 'update' ? mutation.id : undefined
         );
-        if (ownerProfile.role !== 'ADMIN'
+        if (!isAdminRole(ownerProfile.role)
           && (amountCents > maxSingleCents || dailyUsedCents + amountCents > dailyMaxCents)) {
           throw new HttpsError('failed-precondition', 'The entry exceeds the account spending limits.');
         }
@@ -380,7 +421,7 @@ exports.migrateLegacyInventory = onCall(
       const profileSnapshot = await transaction.get(profileRef);
       if (!profileSnapshot.exists
         || profileSnapshot.get('status') !== 'ACTIVE'
-        || profileSnapshot.get('role') !== 'ADMIN') {
+        || !isAdminRole(profileSnapshot.get('role'))) {
         throw new HttpsError('permission-denied', 'Only an active Admin can import legacy inventory.');
       }
 
