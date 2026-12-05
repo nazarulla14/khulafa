@@ -10,7 +10,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="KHULAFA">
     <meta name="mobile-web-app-capable" content="yes">
-    <meta name="theme-color" content="#5C0C1C">
+    <meta name="theme-color" content="#6A0D23">
     <meta name="description" content="KHULAFA since 1957 Multi-Branch Restaurant Inventory & Account Management App (Tamil, English, Bahasa Malaysia)">
 
     <!-- Dynamic PWA Icons & Manifest matching KHULAFA since 1957 Emblem -->
@@ -304,18 +304,18 @@
                 extend: {
                     colors: {
                         burgundy: {
-                            DEFAULT: '#5C0C1C',
-                            dark: '#3E0611',
-                            light: '#7A1429',
-                            50: '#FDF4F6',
-                            100: '#F9E1E6'
+                            DEFAULT: '#6A0D23',
+                            dark: '#3B0713',
+                            light: '#8C1C3A',
+                            50: '#FFF3F5',
+                            100: '#FFE3E9'
                         },
                         gold: {
-                            DEFAULT: '#D4AF37',
-                            dark: '#A88418',
-                            light: '#F3D27A',
-                            50: '#FFFDF5',
-                            100: '#FDF3D2'
+                            DEFAULT: '#FFD21F',
+                            dark: '#D5A900',
+                            light: '#FFE66D',
+                            50: '#FFFBE6',
+                            100: '#FFF1B8'
                         }
                     },
                     fontFamily: {
@@ -328,15 +328,80 @@
     </script>
 
     <style>
+        :root {
+            color-scheme: light;
+            --kh-burgundy: #6A0D23;
+            --kh-yellow: #FFD21F;
+            --kh-yellow-light: #FFE66D;
+            --kh-black: #111111;
+            --kh-paper: #F7F5EF;
+            --kh-border: #DED9D0;
+        }
         * {
             -webkit-tap-highlight-color: transparent;
         }
         body {
             font-family: '"Noto Sans Tamil"', 'Inter', sans-serif;
-            background-color: #F6F2F3;
+            background-color: var(--kh-paper);
             padding-top: env(safe-area-inset-top);
             padding-bottom: calc(92px + env(safe-area-inset-bottom));
             overscroll-behavior-y: contain;
+        }
+        body.text-gray-800 {
+            color: var(--kh-black) !important;
+        }
+        button {
+            min-width: 44px;
+            min-height: 44px;
+            font-size: 0.9rem;
+            font-weight: 700;
+            line-height: 1.25;
+        }
+        button[type="submit"] {
+            min-height: 52px;
+            font-size: 1rem;
+        }
+        input,
+        select,
+        textarea {
+            min-height: 48px !important;
+            border-color: #A9A49A;
+            color: var(--kh-black);
+            font-size: 16px !important;
+        }
+        label {
+            color: #242424;
+            font-size: 0.875rem !important;
+        }
+        button:focus-visible,
+        input:focus-visible,
+        select:focus-visible,
+        textarea:focus-visible {
+            outline: 3px solid var(--kh-yellow);
+            outline-offset: 2px;
+        }
+        #login-screen .bg-gradient-to-br {
+            background: var(--kh-burgundy) !important;
+        }
+        #login-screen .bg-white,
+        .app-view .bg-white {
+            border-color: var(--kh-border) !important;
+            box-shadow: none !important;
+        }
+        #login-screen .rounded-3xl,
+        .app-view .rounded-3xl,
+        .app-view .rounded-2xl {
+            border-radius: 1rem !important;
+        }
+        #login-screen .shadow-xl,
+        #login-screen .shadow-md,
+        .app-view .shadow-md,
+        .app-view .shadow-sm {
+            box-shadow: none !important;
+        }
+        #bottom-nav-grid .bnav-btn {
+            min-width: 0;
+            min-height: 64px;
         }
         .bottom-nav-safe {
             padding-bottom: env(safe-area-inset-bottom);
@@ -352,14 +417,14 @@
             transform: scale(0.98);
         }
         .gold-metallic-text {
-            background: linear-gradient(135deg, #FFF0B8 0%, #D4AF37 48%, #9E7814 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+            background: none;
+            color: var(--kh-yellow-light);
+            -webkit-text-fill-color: var(--kh-yellow-light);
         }
         .gold-bevel-frame {
-            background: linear-gradient(145deg, #F5D77F 0%, #C9A227 50%, #8E6C10 100%);
+            background: var(--kh-yellow);
             padding: 2.5px;
-            border-radius: 10px;
+            border-radius: 12px;
         }
         @media print {
             .no-print {
@@ -401,9 +466,9 @@
                             <svg width="86" height="48" viewBox="0 0 120 68" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="KHULAFA Logo">
                                 <defs>
                                     <linearGradient id="kGoldAuth" x1="0" y1="0" x2="120" y2="68" gradientUnits="userSpaceOnUse">
-                                        <stop offset="0%" stop-color="#FFF0B8"/>
-                                        <stop offset="45%" stop-color="#D4AF37"/>
-                                        <stop offset="100%" stop-color="#9B7514"/>
+                                        <stop offset="0%" stop-color="#FFF1A3"/>
+                                        <stop offset="45%" stop-color="#FFD21F"/>
+                                        <stop offset="100%" stop-color="#D5A900"/>
                                     </linearGradient>
                                 </defs>
                                 <path d="M26 10C22 10 18 13 18 17C18 20 20 22 23 22C25 22 26 20 26 18V54C26 57 24 59 21 59H39C36 59 34 57 34 54V37L56 54C63 59 74 60 88 57C98 55 104 49 106 43C97 48 84 50 71 46L44 33L67 16C70 14 73 13 77 13H56C59 14 59 17 56 19L34 35V10H26Z" fill="url(#kGoldAuth)"/>
@@ -1277,9 +1342,9 @@
                         <stop offset="100%" stop-color="#3E0611"/>
                     </linearGradient>
                     <linearGradient id="goldGrad" x1="0" y1="0" x2="1" y2="1">
-                        <stop offset="0%" stop-color="#FFF0B8"/>
-                        <stop offset="50%" stop-color="#D4AF37"/>
-                        <stop offset="100%" stop-color="#9B7514"/>
+                        <stop offset="0%" stop-color="#FFF1A3"/>
+                        <stop offset="50%" stop-color="#FFD21F"/>
+                        <stop offset="100%" stop-color="#D5A900"/>
                     </linearGradient>
                 </defs>
                 <rect width="512" height="512" rx="108" fill="url(#bgGrad)"/>
@@ -1302,8 +1367,8 @@
                 short_name: 'KHULAFA',
                 start_url: '.',
                 display: 'standalone',
-                background_color: '#5C0C1C',
-                theme_color: '#5C0C1C',
+                background_color: '#6A0D23',
+                theme_color: '#6A0D23',
                 orientation: 'portrait',
                 icons: [
                     { src: iconUrl, sizes: '192x192', type: 'image/svg+xml' },
