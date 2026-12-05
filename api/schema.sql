@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS auth_rate_limits (
     attempts integer NOT NULL CHECK (attempts > 0)
 );
 
+CREATE INDEX IF NOT EXISTS auth_rate_limits_window_idx ON auth_rate_limits (window_start);
 CREATE INDEX IF NOT EXISTS inward_branch_date_idx ON inward_entries (branch_id, entry_date);
 CREATE INDEX IF NOT EXISTS inward_owner_date_idx ON inward_entries (created_by, entry_date);
 CREATE INDEX IF NOT EXISTS outward_branch_date_idx ON outward_entries (branch_id, entry_date);
