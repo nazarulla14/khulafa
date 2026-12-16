@@ -54,6 +54,8 @@ before switching the public web app to the API.
 
 The Admin panel's **Import this device's saved data** action is separate: it
 imports a browser's preserved local inventory backup, not Firestore data.
+Do not import that backup if it contains the same entries already copied by
+the Firestore migration, or those records will be duplicated.
 
 ## API behavior
 
