@@ -311,8 +311,8 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
         ? { sql: 'WHERE branch_id = $1 AND actor_id = $2', values: [profile.branchId, profile.id] }
         : { sql: 'WHERE branch_id = $1', values: [profile.branchId] };
     const [inward, outward, audits, profiles] = await Promise.all([
-      pool.query(`SELECT * FROM inward_entries ${entryFilter.sql} ORDER BY created_at`, entryFilter.values),
-      pool.query(`SELECT * FROM outward_entries ${entryFilter.sql} ORDER BY created_at`, entryFilter.values),
+      pool.query(`SELECT *, entry_date::text AS entry_date FROM inward_entries ${entryFilter.sql} ORDER BY created_at`, entryFilter.values),
+      pool.query(`SELECT *, entry_date::text AS entry_date FROM outward_entries ${entryFilter.sql} ORDER BY created_at`, entryFilter.values),
       pool.query(
         `SELECT id, actor_id, actor_name, branch_id, action, detail, created_at
          FROM audit_logs ${auditFilter.sql} ORDER BY created_at DESC LIMIT 2000`,
@@ -365,7 +365,7 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
     }
     const client = await pool.connect();
     try {
-      await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+      await client.query('BEGIN');
       const profile = await getProfile(client, req.identity.uid, true);
       if (!profile || profile.status !== 'ACTIVE'
         || !['ADMIN', 'SUPER_ADMIN', 'SUPERVISOR', 'CASHIER'].includes(profile.role)) {
@@ -374,7 +374,7 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       const table = mutation.type === 'INWARD' ? 'inward_entries' : 'outward_entries';
       const existingResult = mutation.operation === 'create'
         ? { rows: [] }
-        : await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [mutation.id]);
+        : await client.query(`SELECT *, entry_date::text AS entry_date FROM ${table} WHERE id = $1 FOR UPDATE`, [mutation.id]);
       if (mutation.operation !== 'create' && existingResult.rowCount === 0) {
         throw new ApiError(404, 'The inventory entry no longer exists.');
       }
@@ -405,9 +405,9 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lockKey]);
       }
       const [inwardRows, outwardRows, ownerProfile] = await Promise.all([
-        client.query('SELECT * FROM inward_entries WHERE branch_id = $1', [branchId]),
-        client.query('SELECT * FROM outward_entries WHERE branch_id = $1', [branchId]),
-        getProfile(client, ownerId)
+        client.query('SELECT *, entry_date::text AS entry_date FROM inward_entries WHERE branch_id = $1', [branchId]),
+        client.query('SELECT *, entry_date::text AS entry_date FROM outward_entries WHERE branch_id = $1', [branchId]),
+        getProfile(client, ownerId, true)
       ]);
       if (!ownerProfile) throw new ApiError(412, 'The entry owner profile was not found.');
       const toCoreEntries = result => result.rows.map(row => ({
@@ -457,8 +457,8 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
           date: row.entry_date
         }));
         const [dailyInward, dailyOutward] = await Promise.all([
-          client.query('SELECT * FROM inward_entries WHERE created_by = $1 AND entry_date = $2', [ownerId, entryDate]),
-          client.query('SELECT * FROM outward_entries WHERE created_by = $1 AND entry_date = $2', [ownerId, entryDate])
+          client.query('SELECT *, entry_date::text AS entry_date FROM inward_entries WHERE created_by = $1 AND entry_date = $2', [ownerId, entryDate]),
+          client.query('SELECT *, entry_date::text AS entry_date FROM outward_entries WHERE created_by = $1 AND entry_date = $2', [ownerId, entryDate])
         ]);
         const amountCents = Math.round(mutation.qty * mutation.rate * 100);
         const usedCents = getDailySpendCents(
@@ -565,7 +565,7 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       if (isAdmin(requestedRole) && requestedBranch !== null) {
         throw new ApiError(400, 'Admin accounts must not be assigned to a single branch.');
       }
-      if (!isAdmin(requestedRole) && !requestedBranch) {
+      if (!isAdmin(requestedRole) && requestedStatus === 'ACTIVE' && !requestedBranch) {
         throw new ApiError(400, 'Assign a branch to non-Admin accounts.');
       }
       if (!requestedLimits || !Number.isFinite(Number(requestedLimits.maxSingleRM))
@@ -700,7 +700,7 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
     }
     const client = await pool.connect();
     try {
-      await client.query('BEGIN ISOLATION LEVEL SERIALIZABLE');
+      await client.query('BEGIN');
       const actor = await requireAdmin(req.identity.uid, client);
       const prior = await client.query(
         'SELECT id FROM legacy_imports WHERE user_id = $1 AND source_id = $2',
@@ -714,7 +714,7 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       for (const lock of locks) await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [lock]);
 
       const branchCounts = await client.query(
-        'SELECT id, status FROM branches WHERE id = ANY($1::text[])',
+        'SELECT id, status FROM branches WHERE id = ANY($1::text[]) FOR SHARE',
         [snapshot.branches.map(branch => branch.id)]
       );
       const existingBranches = new Map(branchCounts.rows.map(branch => [branch.id, branch]));
@@ -753,8 +753,8 @@ function makeApp({ pool, auth, webApiKey, initialSuperAdminEmail, allowedOrigins
       const branchInventory = new Map();
       for (const branchId of [...new Set(newRecords.map(record => record.entry.branchId))]) {
         const [inward, outward] = await Promise.all([
-          client.query('SELECT * FROM inward_entries WHERE branch_id = $1', [branchId]),
-          client.query('SELECT * FROM outward_entries WHERE branch_id = $1', [branchId])
+          client.query('SELECT *, entry_date::text AS entry_date FROM inward_entries WHERE branch_id = $1', [branchId]),
+          client.query('SELECT *, entry_date::text AS entry_date FROM outward_entries WHERE branch_id = $1', [branchId])
         ]);
         branchInventory.set(branchId, {
           inward: inward.rows.map(row => ({ id: row.id, product: row.product, qty: Number(row.qty) })),
