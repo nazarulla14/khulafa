@@ -225,7 +225,9 @@
                 }
                 try {
                     profileSignupInProgress = true;
-                    const credential = await createUserWithEmailAndPassword(auth, email, password);
+                    const signedInUser = auth.currentUser?.email?.toLowerCase() === email.toLowerCase()
+                        ? auth.currentUser
+                        : (await createUserWithEmailAndPassword(auth, email, password)).user;
                     await renderApi('/api/profiles', {
                         method: 'POST',
                         body: {
@@ -242,8 +244,7 @@
                     fb.textContent = 'Account submitted for Admin approval (PENDING).';
                     fb.className = 'rounded-xl p-3 text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300';
                 } catch (error) {
-                    if (auth.currentUser) await signOut(auth);
-                    profileSignupInProgress = false;
+                    profileSignupInProgress = Boolean(auth.currentUser);
                     fb.textContent = error.code === 'auth/email-already-in-use'
                         ? 'This email is already registered.'
                         : error.message || 'Sign-up failed. Please try again.';
@@ -265,7 +266,18 @@
                             banner.className = 'rounded-xl p-3 text-xs font-bold bg-red-50 text-red-700 border border-red-200';
                             banner.textContent = error.message || 'Could not load your account.';
                         }
-                        if ([401, 404].includes(error.status)) await signOut(auth);
+                        if (error.status === 404) {
+                            profileSignupInProgress = true;
+                            switchAuthTab('signup');
+                            const feedback = document.getElementById('signup-feedback');
+                            if (feedback) {
+                                feedback.classList.remove('hidden');
+                                feedback.className = 'rounded-xl p-3 text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300';
+                                feedback.textContent = 'Complete your profile to submit it for Admin approval.';
+                            }
+                        } else if (error.status === 401) {
+                            await signOut(auth);
+                        }
                     }
                 }
             });
@@ -886,7 +898,7 @@
 
                     <div class="bg-blue-50 rounded-2xl p-4 border border-blue-200 space-y-2">
                         <h3 class="text-sm font-extrabold text-blue-900">Preserve and import local inventory</h3>
-                        <p class="text-xs text-blue-800">Imports this device's saved branches and inventory records once. A local backup is retained. Legacy accounts and PINs are not imported; staff register with Firebase Authentication and Admins assign roles and branches.</p>
+                        <p class="text-xs text-blue-800">Imports this device's saved branches and inventory records once. Do not import data already copied from Firestore. A local backup is retained; legacy accounts and PINs are not imported. Staff register with Firebase Authentication and Admins assign roles and branches.</p>
                         <button id="legacy-migration-button" type="button" onclick="migrateLegacyInventory()" class="bg-blue-800 hover:bg-blue-900 text-white font-bold px-4 py-2.5 rounded-xl text-xs">
                             Import saved local inventory
                         </button>
@@ -1884,6 +1896,20 @@
             return 'RM ' + Number(n || 0).toFixed(2);
         }
 
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, character => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[character]);
+        }
+
+        function jsStringArgument(value) {
+            return escapeHtml(JSON.stringify(String(value)));
+        }
+
         // ============================================================
         // 5. LIMITS & PERMISSIONS ENGINE
         // ============================================================
@@ -2046,7 +2072,9 @@
         function populateRegistrationBranches() {
             const sel = document.getElementById('reg-branch');
             if (!sel) return;
-            sel.innerHTML = getActiveBranches().map(b => `<option value="${b.id}">${b.name}</option>`).join('');
+            sel.innerHTML = getActiveBranches().map(b =>
+                `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`
+            ).join('');
         }
 
         document.getElementById('signup-form').addEventListener('submit', function (e) {
@@ -2264,7 +2292,7 @@
                 document.getElementById('admin-branch-pills').innerHTML = [
                     `<button onclick="setAdminBranchFilter('ALL')" class="px-3 py-1 rounded-full text-[11px] font-black whitespace-nowrap ${appState.adminBranchFilter === 'ALL' ? 'bg-gold text-burgundy-dark' : 'bg-white/10 text-white'}">${t('all_branches_label')} (${appState.branches.length})</button>`,
                     ...appState.branches.map(b => `
-                        <button onclick="setAdminBranchFilter('${b.id}')" class="px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${appState.adminBranchFilter === b.id ? 'bg-gold text-burgundy-dark font-black' : 'bg-white/10 text-white'}">${b.code}</button>
+                        <button onclick="setAdminBranchFilter(${jsStringArgument(b.id)})" class="px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap ${appState.adminBranchFilter === b.id ? 'bg-gold text-burgundy-dark font-black' : 'bg-white/10 text-white'}">${escapeHtml(b.code)}</button>
                     `)
                 ].join('');
 
@@ -2288,7 +2316,9 @@
 
             // Branch Dropdowns
             const usableBranches = isAdminRole(user.role) ? getActiveBranches() : appState.branches.filter(b => b.id === user.branchId);
-            const branchOptionsHtml = usableBranches.map(b => `<option value="${b.id}">${b.name}</option>`).join('');
+            const branchOptionsHtml = usableBranches.map(b =>
+                `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`
+            ).join('');
             const inBranchSel = document.getElementById('in-branch');
             const outBranchSel = document.getElementById('out-branch');
             const prevInBr = inBranchSel.value;
@@ -2298,7 +2328,6 @@
             if (prevInBr && usableBranches.some(b => b.id === prevInBr)) inBranchSel.value = prevInBr;
             if (prevOutBr && usableBranches.some(b => b.id === prevOutBr)) outBranchSel.value = prevOutBr;
 
-            document.getElementById('new-user-branch').innerHTML = getActiveBranches().map(b => `<option value="${b.id}">${b.name}</option>`).join('');
             document.getElementById('in-form-branch-hint').textContent = getBranchName(inBranchSel.value);
             document.getElementById('out-form-branch-hint').textContent = getBranchName(outBranchSel.value);
 
@@ -2328,10 +2357,10 @@
                 return `
                     <div class="rounded-2xl border border-gray-200 p-3 bg-gray-50/70 space-y-1">
                         <div class="flex items-center justify-between gap-1">
-                            <span class="text-[10px] font-black bg-burgundy text-gold-light px-2 py-0.5 rounded">${b.code}</span>
+                            <span class="text-[10px] font-black bg-burgundy text-gold-light px-2 py-0.5 rounded">${escapeHtml(b.code)}</span>
                             <span class="text-[11px] font-extrabold text-emerald-700">${formatRM(bStock)}</span>
                         </div>
-                        <p class="text-xs font-extrabold text-gray-900 truncate pt-0.5">${b.name}</p>
+                        <p class="text-xs font-extrabold text-gray-900 truncate pt-0.5">${escapeHtml(b.name)}</p>
                         <div class="flex justify-between text-[10px] text-gray-600 pt-1 border-t border-gray-200">
                             <span>${formatRM(bIn)}</span>
                             <span>-${formatRM(bOut)}</span>
@@ -2345,20 +2374,22 @@
                 ? `<p class="text-xs text-center text-emerald-700 font-bold py-2">OK (0)</p>`
                 : lowStockItems.map(item => `
                     <div class="flex items-center justify-between p-2.5 rounded-xl border ${item.balance <= 0 ? 'bg-red-50 border-red-200' : 'bg-amber-50 border-amber-200'}">
-                        <p class="text-xs font-extrabold text-gray-900 truncate pr-2">${item.product}</p>
+                        <p class="text-xs font-extrabold text-gray-900 truncate pr-2">${escapeHtml(item.product)}</p>
                         <span class="text-xs font-black px-2.5 py-1 rounded-lg shrink-0 ${item.balance <= 0 ? 'bg-red-600 text-white' : 'bg-amber-500 text-white'}">${item.balance}</span>
                     </div>
                 `).join('');
 
             // Outward Product Select
-            document.getElementById('product-datalist').innerHTML = visStock.map(i => `<option value="${i.product}">`).join('');
+            document.getElementById('product-datalist').innerHTML = visStock.map(i =>
+                `<option value="${escapeHtml(i.product)}">`
+            ).join('');
             const outProdSelect = document.getElementById('out-product');
             const prevOutProd = outProdSelect.value;
             const outBranchId = outBranchSel.value || (isAdminRole(user.role) ? appState.branches[0]?.id : user.branchId);
             const branchStockRows = computeStockForBranch(outBranchId);
 
             outProdSelect.innerHTML = branchStockRows.map(r => `
-                <option value="${r.product}" data-bal="${r.balance}" data-rate="${r.rate}">${r.product} (${r.balance})</option>
+                <option value="${escapeHtml(r.product)}" data-bal="${r.balance}" data-rate="${r.rate}">${escapeHtml(r.product)} (${r.balance})</option>
             `).join('');
             if (prevOutProd && branchStockRows.some(r => r.product === prevOutProd)) outProdSelect.value = prevOutProd;
             updateOutwardStockHints();
@@ -2373,17 +2404,17 @@
                         <div class="p-3.5 flex items-start justify-between gap-2">
                             <div class="min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
-                                    <span class="text-[10px] font-black bg-burgundy-50 text-burgundy px-2 py-0.5 rounded">${getBranchName(entry.branchId)}</span>
-                                    <span class="text-[10px] font-bold text-gray-500">${entry.invoiceNo} • ${entry.date}</span>
+                                    <span class="text-[10px] font-black bg-burgundy-50 text-burgundy px-2 py-0.5 rounded">${escapeHtml(getBranchName(entry.branchId))}</span>
+                                    <span class="text-[10px] font-bold text-gray-500">${escapeHtml(entry.invoiceNo)} • ${escapeHtml(entry.date)}</span>
                                 </div>
-                                <p class="text-xs sm:text-sm font-extrabold text-gray-900 mt-1">${entry.product}</p>
+                                <p class="text-xs sm:text-sm font-extrabold text-gray-900 mt-1">${escapeHtml(entry.product)}</p>
                                 <p class="text-[11px] text-gray-600">${Number(entry.qty).toFixed(2)} × ${formatRM(entry.rate)} = <strong class="text-burgundy">${formatRM(entry.qty * entry.rate)}</strong></p>
-                                <p class="text-[10px] text-gray-400 mt-0.5">${entry.createdByName || ''}</p>
+                                <p class="text-[10px] text-gray-400 mt-0.5">${escapeHtml(entry.createdByName || '')}</p>
                             </div>
                             ${allowEdit ? `
                                 <div class="flex items-center gap-1.5 shrink-0 no-print">
-                                    <button onclick="openEditModal('INWARD', '${entry.id}')" class="w-8 h-8 rounded-xl bg-gold-50 text-burgundy border border-gold/40 flex items-center justify-center tap-press"><i class="fa-solid fa-pen text-xs"></i></button>
-                                    <button onclick="deleteEntry('INWARD', '${entry.id}')" class="w-8 h-8 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center tap-press"><i class="fa-solid fa-trash-can text-xs"></i></button>
+                                    <button onclick="openEditModal('INWARD', ${jsStringArgument(entry.id)})" class="w-8 h-8 rounded-xl bg-gold-50 text-burgundy border border-gold/40 flex items-center justify-center tap-press"><i class="fa-solid fa-pen text-xs"></i></button>
+                                    <button onclick="deleteEntry('INWARD', ${jsStringArgument(entry.id)})" class="w-8 h-8 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center tap-press"><i class="fa-solid fa-trash-can text-xs"></i></button>
                                 </div>
                             ` : ''}
                         </div>
@@ -2399,17 +2430,17 @@
                         <div class="p-3.5 flex items-start justify-between gap-2">
                             <div class="min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
-                                    <span class="text-[10px] font-black bg-gold-50 text-burgundy-dark px-2 py-0.5 rounded border border-gold/30">${getBranchName(entry.branchId)}</span>
-                                    <span class="text-[10px] text-gray-500">${entry.date} • ${entry.note || ''}</span>
+                                    <span class="text-[10px] font-black bg-gold-50 text-burgundy-dark px-2 py-0.5 rounded border border-gold/30">${escapeHtml(getBranchName(entry.branchId))}</span>
+                                    <span class="text-[10px] text-gray-500">${escapeHtml(entry.date)} • ${escapeHtml(entry.note || '')}</span>
                                 </div>
-                                <p class="text-xs sm:text-sm font-extrabold text-gray-900 mt-1">${entry.product}</p>
+                                <p class="text-xs sm:text-sm font-extrabold text-gray-900 mt-1">${escapeHtml(entry.product)}</p>
                                 <p class="text-[11px] text-gray-600">-${Number(entry.qty).toFixed(2)} × ${formatRM(entry.rate)} = <strong class="text-gray-900">${formatRM(entry.qty * entry.rate)}</strong></p>
-                                <p class="text-[10px] text-gray-400 mt-0.5">${entry.createdByName || ''}</p>
+                                <p class="text-[10px] text-gray-400 mt-0.5">${escapeHtml(entry.createdByName || '')}</p>
                             </div>
                             ${allowEdit ? `
                                 <div class="flex items-center gap-1.5 shrink-0 no-print">
-                                    <button onclick="openEditModal('OUTWARD', '${entry.id}')" class="w-8 h-8 rounded-xl bg-gold-50 text-burgundy border border-gold/40 flex items-center justify-center tap-press"><i class="fa-solid fa-pen text-xs"></i></button>
-                                    <button onclick="deleteEntry('OUTWARD', '${entry.id}')" class="w-8 h-8 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center tap-press"><i class="fa-solid fa-trash-can text-xs"></i></button>
+                                    <button onclick="openEditModal('OUTWARD', ${jsStringArgument(entry.id)})" class="w-8 h-8 rounded-xl bg-gold-50 text-burgundy border border-gold/40 flex items-center justify-center tap-press"><i class="fa-solid fa-pen text-xs"></i></button>
+                                    <button onclick="deleteEntry('OUTWARD', ${jsStringArgument(entry.id)})" class="w-8 h-8 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center tap-press"><i class="fa-solid fa-trash-can text-xs"></i></button>
                                 </div>
                             ` : ''}
                         </div>
@@ -2439,7 +2470,7 @@
                 : filtered.map(item => `
                     <div class="bg-white rounded-2xl p-3.5 shadow-xs border border-gray-100 space-y-2">
                         <div class="flex items-start justify-between gap-2">
-                            <h4 class="text-xs sm:text-sm font-extrabold text-gray-900">${item.product}</h4>
+                            <h4 class="text-xs sm:text-sm font-extrabold text-gray-900">${escapeHtml(item.product)}</h4>
                             <span class="text-[10px] font-black px-2 py-0.5 rounded-full ${item.balance <= 0 ? 'bg-red-600 text-white' : item.isLow ? 'bg-amber-500 text-white' : 'bg-emerald-100 text-emerald-800'}">${item.balance}</span>
                         </div>
                         <div class="grid grid-cols-3 gap-2 bg-gray-50 p-2 rounded-xl text-center">
@@ -2466,19 +2497,17 @@
                     <div class="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isActive ? 'bg-white' : 'bg-red-50/40'}">
                         <div class="space-y-0.5 min-w-0">
                             <div class="flex items-center gap-2 flex-wrap">
-                                <span class="text-[10px] font-black bg-burgundy text-gold-light px-2.5 py-0.5 rounded">${b.code}</span>
-                                <span class="text-xs sm:text-sm font-extrabold text-gray-900">${b.name}</span>
+                                <span class="text-[10px] font-black bg-burgundy text-gold-light px-2.5 py-0.5 rounded">${escapeHtml(b.code)}</span>
+                                <span class="text-xs sm:text-sm font-extrabold text-gray-900">${escapeHtml(b.name)}</span>
                                 <span class="text-[9px] font-black px-2 py-0.5 rounded-full ${isActive ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}">${isActive ? 'ACTIVE' : 'INACTIVE'}</span>
                             </div>
-                            ${b.address ? `<p class="text-[11px] text-gray-500">${b.address} ${b.phone ? '• ' + b.phone : ''}</p>` : ''}
+                            ${b.address ? `<p class="text-[11px] text-gray-500">${escapeHtml(b.address)} ${b.phone ? '• ' + escapeHtml(b.phone) : ''}</p>` : ''}
                             <p class="text-[11px] font-bold text-emerald-700">${formatRM(bStockVal)}</p>
                         </div>
                         <div class="flex items-center gap-1.5 shrink-0">
-                            <button type="button" onclick="openEditBranchModal('${b.id}')" class="px-2.5 py-2 rounded-xl bg-gold-50 text-burgundy border border-gold/40 text-xs font-extrabold tap-press"><i class="fa-solid fa-pen"></i></button>
-                            ${b.id !== 'br-s44' ? `
-                                <button type="button" onclick="toggleBranchStatus('${b.id}')" class="w-8 h-8 rounded-xl border flex items-center justify-center tap-press ${isActive ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}"><i class="fa-solid ${isActive ? 'fa-ban' : 'fa-circle-check'} text-xs"></i></button>
-                                <button type="button" onclick="deleteBranch('${b.id}')" class="w-8 h-8 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center tap-press"><i class="fa-solid fa-trash-can text-xs"></i></button>
-                            ` : ''}
+                            <button type="button" onclick="openEditBranchModal(${jsStringArgument(b.id)})" class="px-2.5 py-2 rounded-xl bg-gold-50 text-burgundy border border-gold/40 text-xs font-extrabold tap-press"><i class="fa-solid fa-pen"></i></button>
+                            <button type="button" onclick="toggleBranchStatus(${jsStringArgument(b.id)})" class="w-8 h-8 rounded-xl border flex items-center justify-center tap-press ${isActive ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}"><i class="fa-solid ${isActive ? 'fa-ban' : 'fa-circle-check'} text-xs"></i></button>
+                            <button type="button" onclick="deleteBranch(${jsStringArgument(b.id)})" class="w-8 h-8 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center tap-press"><i class="fa-solid fa-trash-can text-xs"></i></button>
                         </div>
                     </div>
                 `;
@@ -2493,12 +2522,12 @@
                     return `
                         <div class="p-3.5 flex items-center justify-between gap-2">
                             <div class="min-w-0">
-                                <p class="text-xs font-extrabold text-gray-900 truncate">${u.name} <span class="text-[10px] text-burgundy">(${u.role})</span></p>
+                                <p class="text-xs font-extrabold text-gray-900 truncate">${escapeHtml(u.name)} <span class="text-[10px] text-burgundy">(${escapeHtml(u.role)})</span></p>
                                 <p class="text-[11px] text-gray-600 mt-0.5">
                                     ${t('single_limit_label')}: <strong>${formatRM(lim.maxSingleRM)}</strong> • ${t('daily_limit_label')}: <strong>${formatRM(lim.dailyMaxRM)}</strong> (${t('kpi_out')}: ${formatRM(usedToday)}) • ${t('edit_win_label')}: <strong>${lim.editWindowHours}${t('hours_short')}</strong>
                                 </p>
                             </div>
-                            <button type="button" onclick="openEditLimitsModal('${u.id}')" class="px-3 py-2 rounded-xl bg-burgundy text-gold-light text-xs font-extrabold shrink-0 tap-press">
+                            <button type="button" onclick="openEditLimitsModal(${jsStringArgument(u.id)})" class="px-3 py-2 rounded-xl bg-burgundy text-gold-light text-xs font-extrabold shrink-0 tap-press">
                                 <i class="fa-solid fa-sliders"></i>
                             </button>
                         </div>
@@ -2512,12 +2541,12 @@
                 : pending.map(u => `
                     <div class="p-3.5 bg-amber-50/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div>
-                            <p class="text-xs sm:text-sm font-extrabold text-gray-900">${u.name} (${u.username}) • ${u.role}</p>
-                            <p class="text-[11px] text-gray-600">${getBranchName(u.branchId)} • ${u.email}</p>
+                            <p class="text-xs sm:text-sm font-extrabold text-gray-900">${escapeHtml(u.name)} (${escapeHtml(u.username)}) • ${escapeHtml(u.role)}</p>
+                            <p class="text-[11px] text-gray-600">${escapeHtml(getBranchName(u.branchId))} • ${escapeHtml(u.email)}</p>
                         </div>
                         <div class="flex items-center gap-2 shrink-0">
-                            <button onclick="reviewPendingUser('${u.id}')" class="bg-emerald-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl tap-press"><i class="fa-solid fa-check"></i></button>
-                            <button onclick="rejectPendingUser('${u.id}')" class="bg-red-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl tap-press"><i class="fa-solid fa-xmark"></i></button>
+                            <button onclick="reviewPendingUser(${jsStringArgument(u.id)})" class="bg-emerald-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl tap-press"><i class="fa-solid fa-check"></i></button>
+                            <button onclick="rejectPendingUser(${jsStringArgument(u.id)})" class="bg-red-600 text-white text-xs font-extrabold px-3 py-2 rounded-xl tap-press"><i class="fa-solid fa-xmark"></i></button>
                         </div>
                     </div>
                 `).join('');
@@ -2528,18 +2557,15 @@
                 <div class="p-3.5 flex items-start justify-between gap-2">
                     <div class="min-w-0">
                         <div class="flex items-center gap-1.5 flex-wrap">
-                            <span class="text-xs sm:text-sm font-extrabold text-gray-900">${u.name}</span>
-                            <span class="text-[9px] font-black px-2 py-0.5 rounded-full bg-burgundy text-gold-light">${u.role}</span>
-                            <span class="text-[9px] font-black px-2 py-0.5 rounded-full ${u.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${u.status}</span>
+                            <span class="text-xs sm:text-sm font-extrabold text-gray-900">${escapeHtml(u.name)}</span>
+                            <span class="text-[9px] font-black px-2 py-0.5 rounded-full bg-burgundy text-gold-light">${escapeHtml(u.role)}</span>
+                            <span class="text-[9px] font-black px-2 py-0.5 rounded-full ${u.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${escapeHtml(u.status)}</span>
                         </div>
-                        <p class="text-[11px] text-gray-600 mt-1">${u.email} • ${getBranchName(u.branchId)} • Lang: <strong>${(u.lang || 'ta').toUpperCase()}</strong></p>
+                        <p class="text-[11px] text-gray-600 mt-1">${escapeHtml(u.email)} • ${escapeHtml(getBranchName(u.branchId))} • Lang: <strong>${escapeHtml((u.lang || 'ta').toUpperCase())}</strong></p>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
-                        <button onclick="openEditUserModal('${u.id}')" class="w-8 h-8 rounded-xl bg-gold-50 text-burgundy border border-gold/40 flex items-center justify-center tap-press"><i class="fa-solid fa-user-pen text-xs"></i></button>
-                        ${u.id !== 'u-admin' ? `
-                            <button onclick="toggleUserActiveStatus('${u.id}')" class="w-8 h-8 rounded-xl border flex items-center justify-center tap-press ${u.status === 'ACTIVE' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}"><i class="fa-solid ${u.status === 'ACTIVE' ? 'fa-ban' : 'fa-circle-check'} text-xs"></i></button>
-                            <button onclick="deleteUserAccount('${u.id}')" class="w-8 h-8 rounded-xl bg-red-50 text-red-600 border border-red-200 flex items-center justify-center tap-press"><i class="fa-solid fa-trash-can text-xs"></i></button>
-                        ` : ''}
+                        <button onclick="openEditUserModal(${jsStringArgument(u.id)})" class="w-8 h-8 rounded-xl bg-gold-50 text-burgundy border border-gold/40 flex items-center justify-center tap-press"><i class="fa-solid fa-user-pen text-xs"></i></button>
+                        ${u.status !== 'PENDING' ? `<button onclick="toggleUserActiveStatus(${jsStringArgument(u.id)})" class="w-8 h-8 rounded-xl border flex items-center justify-center tap-press ${u.status === 'ACTIVE' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}"><i class="fa-solid ${u.status === 'ACTIVE' ? 'fa-ban' : 'fa-circle-check'} text-xs"></i></button>` : ''}
                     </div>
                 </div>
             `).join('');
@@ -2550,11 +2576,11 @@
                 : appState.auditLogs.map(log => `
                     <div class="p-3.5 space-y-1">
                         <div class="flex items-center justify-between gap-2">
-                            <span class="text-[10px] font-black bg-burgundy-50 text-burgundy px-2 py-0.5 rounded">${log.action}</span>
-                            <span class="text-[10px] text-gray-400">${log.time}</span>
+                            <span class="text-[10px] font-black bg-burgundy-50 text-burgundy px-2 py-0.5 rounded">${escapeHtml(log.action)}</span>
+                            <span class="text-[10px] text-gray-400">${escapeHtml(log.time)}</span>
                         </div>
-                        <p class="text-xs font-bold text-gray-800">${log.detail}</p>
-                        <p class="text-[10px] text-gray-500">${log.actorName} • ${getBranchName(log.branchId)}</p>
+                        <p class="text-xs font-bold text-gray-800">${escapeHtml(log.detail)}</p>
+                        <p class="text-[10px] text-gray-500">${escapeHtml(log.actorName)} • ${escapeHtml(getBranchName(log.branchId))}</p>
                     </div>
                 `).join('');
         }
@@ -2981,26 +3007,6 @@
             }
         }
 
-        async function deleteUserAccount(userId) {
-            const u = appState.users.find(x => x.id === userId);
-            if (!u) return;
-            try {
-                await renderApi(`/api/admin/profiles/${encodeURIComponent(userId)}`, {
-                    method: 'PATCH',
-                    body: {
-                        fullName: u.name,
-                        role: u.role,
-                        branchId: isAdminRole(u.role) ? null : u.branchId,
-                        status: 'DISABLED',
-                        limits: u.limits || DEFAULT_LIMITS
-                    }
-                });
-                await renderReloadCloudProfile();
-            } catch (error) {
-                showToast(error.message || 'Could not disable account.', 'error');
-            }
-        }
-
         function openEditUserModal(userId) {
             const u = appState.users.find(x => x.id === userId);
             if (!u) return;
@@ -3012,9 +3018,21 @@
             brSel.innerHTML = [
                 `<option value="">${t('lbl_branch')}</option>`,
                 `<option value="ALL">${t('all_branches_label')}</option>`,
-                ...appState.branches.map(b => `<option value="${b.id}">${b.name}</option>`)
+                ...appState.branches.map(b =>
+                    `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`
+                )
             ].join('');
             brSel.value = u.branchId || '';
+            const roleSelect = document.getElementById('edit-user-role');
+            const syncBranchRequirement = () => {
+                const administrator = isAdminRole(roleSelect.value);
+                brSel.required = !administrator;
+                brSel.disabled = administrator;
+                if (administrator) brSel.value = 'ALL';
+                else if (brSel.value === 'ALL') brSel.value = '';
+            };
+            roleSelect.onchange = syncBranchRequirement;
+            syncBranchRequirement();
             openModal('edit-user-modal');
         }
 
@@ -3117,8 +3135,13 @@
         function exportStockCSV() {
             const stock = getCombinedVisibleStock();
             let csv = 'No,Product,In,Out,Balance,Rate (RM),Value (RM)\n';
+            const csvCell = value => {
+                const text = String(value ?? '');
+                const safeText = /^[\s]*[=+\-@]/.test(text) ? `'${text}` : text;
+                return `"${safeText.replace(/"/g, '""')}"`;
+            };
             stock.forEach((item, idx) => {
-                csv += `${idx + 1},"${item.product}",${item.inQty},${item.outQty},${item.balance},${item.rate.toFixed(2)},${item.value.toFixed(2)}\n`;
+                csv += `${idx + 1},${csvCell(item.product)},${item.inQty},${item.outQty},${item.balance},${item.rate.toFixed(2)},${item.value.toFixed(2)}\n`;
             });
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
@@ -3191,7 +3214,8 @@
             const toast = document.createElement('div');
             const bg = type === 'error' ? 'bg-red-700 border-red-300' : 'bg-burgundy border-gold';
             toast.className = `${bg} text-white border-l-4 px-4 py-3 rounded-2xl shadow-xl text-xs font-bold flex items-center gap-2.5 transition-all duration-300 opacity-0 -translate-y-2`;
-            toast.innerHTML = `<i class="fa-solid ${type === 'error' ? 'fa-circle-exclamation' : 'fa-circle-check text-gold-light'} text-sm"></i><span>${msg}</span>`;
+            toast.innerHTML = `<i class="fa-solid ${type === 'error' ? 'fa-circle-exclamation' : 'fa-circle-check text-gold-light'} text-sm"></i><span></span>`;
+            toast.querySelector('span').textContent = String(msg);
             container.appendChild(toast);
             requestAnimationFrame(() => toast.classList.remove('opacity-0', '-translate-y-2'));
             setTimeout(() => {
